@@ -53,6 +53,35 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-f` | f=1/k equivalent to f of DS with a threshold to 0. | |
 | `-nV` | No Verbatim, i.e. prohibits neighbors in the training image to be neighbors in the simulation. (experimental). | |
 | `--forceSimulation` | Restimulate a value even if already existing. | |
+| `-norm` | Mismatch used for continuous variables: 2 &rarr; squared difference, L2 (default); 1 &rarr; absolute difference, L1, computed as a truncated cosine expansion (see [L1 mismatch](#l1-mismatch-for-continuous-variables)). One value for all variables or one value per variable (e.g., <code>'-norm',2,1</code>); ignored for categorical variables. | |
+| `-l1k` | Number of harmonics K of the L1 expansion &#x2208; [1 &infin;], default 3. A larger K is closer to the true L1 and costs more: 2K FFTs per node and 2K transformed copies of the training image, instead of 2 for L2. One value or one per variable. | |
+| `-l1w` | Weights of the harmonics of the L1 expansion: `fourier` (default; the result never exceeds the true L1 mismatch) or `minimax` (smallest maximum error, no bound). One value or one per variable. | |
+| `-l1r` | Range of values `min:max` that the L1 expansion maps to [0, 1], or `auto` (default: minimum and maximum over the training images and the conditioning data). Values outside the range are clamped to it for the comparison only. A negative minimum needs a leading colon (e.g., `:-2.5:4`), otherwise it would be read as a flag. One value or one per variable. | |
+
+### L1 mismatch for continuous variables
+
+By default QS compares continuous values with the squared difference (L2). With `-norm 1` a continuous variable is compared with the absolute difference (L1), which penalizes large differences less and is therefore less sensitive to outliers. L2 stays the default and its results are unchanged.
+
+QS needs a mismatch that can be written as a sum of cross-correlations. For L2 this is exact (T&sup2;, &minus;2TS, S&sup2;). For L1, values are first mapped to [0, 1] with the range given by `-l1r`, so that a difference d lies in [&minus;1, 1], where
+
+|d| = (4/&pi;&sup2;) &sum;<sub>m&ge;0</sub> (1 &minus; cos((2m+1)&pi;d)) / (2m+1)&sup2;
+
+and each cosine separates into cos(k&pi;T)cos(k&pi;S) + sin(k&pi;T)sin(k&pi;S). QS keeps the first K harmonics (`-l1k`), which adds a cosine and a sine channel per harmonic to the same decomposition as L2 and the categorical variables. Kernel weights, missing values in the training image, multiple training images and multivariate simulations therefore work as with L2. The mismatch is expressed in the units of the variable, as |T &minus; S|, so the kernel weights balance the variables in the same way as for L2 (where the mismatch is in squared units).
+
+The truncation is an approximation of L1:
+
+| K | `fourier`: maximum error | `minimax`: maximum error |
+| - | ------------------------ | ------------------------ |
+| 1 | 0.189 | 0.061 |
+| 2 | 0.099 | 0.027 |
+| 3 | 0.067 | 0.017 |
+| 12 | 0.017 | 0.004 |
+
+The errors are for one pair of values, as a fraction of the range. With `fourier` weights the approximation is exact for identical values, never exceeds the true absolute difference, and the maximum error is only reached for values at opposite ends of the range. Near zero the truncated expansion is quadratic: it behaves like L2 for differences smaller than about 1/(4K) of the range, and like L1 beyond. With `minimax` weights the error is spread over all differences, including identical values.
+
+Cost compared to L2, per continuous variable: 2K FFTs per simulated node instead of 2 (plus the shared inverse FFT), and 2K transformed copies of each training image in memory instead of 2. K=1 costs the same as L2.
+
+The range should be as tight as possible: a range much wider than the data wastes harmonics. With `auto`, each run computes the range from its own inputs; when several runs must share exactly the same mismatch (e.g., distributed QS), set the range explicitly.
 
 ### Deterministic transformed search patterns
 

@@ -192,101 +192,8 @@ public:
 		//if(_conversionTypeVector[0].size()!=neighborValueArrayVector[0].size()) //to redo
 		//	fprintf(stderr, "%s %d vs %d\n", "failure",_conversionTypeVector[0].size(),neighborValueArrayVector[0].size());
 
-		unsigned indexCenter=0;
-		for (int i =  int(_kernel->_dims.size()-1); i>=0 ; i--)
-		{
-			indexCenter=indexCenter*_kernel->_dims[i]+_kernel->_dims[i]/2;
-		}
-
-		for (size_t i = 0; i < _conversionTypeVector.size(); ++i)
-		{
-
-			for (size_t j = 0; j < _conversionTypeVector[i].size(); ++j)
-			{
-				switch(_conversionTypeVector[i][j]){
-					case conversionType::P0:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*1.f);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}						
-					break;
-					case conversionType::P1:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*neighborValueArrayVector[k][i]);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}						
-					break;
-					case conversionType::P2:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*neighborValueArrayVector[k][i]*neighborValueArrayVector[k][i]);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}						
-					break;
-					case conversionType::MinMinus1:
-					case conversionType::MaxPlus1:
-					break;
-				}	
-			}
-		}
-
 		std::vector<float> delta;
-		//if(_completeTIs)
-		{
-			for (size_t p = 0; p < _conversionTypeVectorConstVector.size(); ++p)
-			{
-				float sum=0;
-				for (size_t i = 0; i < _conversionTypeVectorConstVector[p].size(); ++i)
-				{
-					for (size_t j = 0; j < _conversionTypeVectorConstVector[p][i].size(); ++j)
-					{
-						switch(_conversionTypeVectorConstVector[p][i][j]){
-							case conversionType::P0:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*1.f);
-								}
-							break;
-							case conversionType::P1:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									//fprintf(stderr, "%d ==> %f\n", _kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]),neighborValueArrayVector[k][i]);
-									if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*neighborValueArrayVector[k][i]);
-								}
-							break;
-							case conversionType::P2:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									if(_kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(_kernel->_data[indexInKernel*_kernel->_nbVariable+(i%_kernel->_nbVariable)]*neighborValueArrayVector[k][i]*neighborValueArrayVector[k][i]);
-								}
-							break;
-							case conversionType::MinMinus1:
-							case conversionType::MaxPlus1:
-							break;
-						}	
-					}
-				}
-				//fprintf(stderr, "%d ==> %f\n",delta.size(), sum);
-				delta.push_back(sum);
-			}
-		}
+		convertNeighborhood(_kernel, neighborArrayVector, neighborValueArrayVector, convertedNeighborValueArrayVector, delta);
 
 		#pragma omp parallel for default(none) num_threads(localNbThreadOverTI) firstprivate(vectorSize,delta,moduleID) shared(updated, neighborArrayVector, convertedNeighborValueArrayVector, cumulatedVariablesCoefficient) 
 		for (unsigned int i = 0; i < vectorSize; ++i)
@@ -348,6 +255,65 @@ public:
 		return result;
 	}
 
+public:
+	// Turns the neighborhood into what the compute devices expect:
+	//  - convertedNeighborValueArrayVector: for each neighbor, one kernel-weighted value per channel
+	//    (see conversionType), 0 where the neighbor is outside the kernel or not informed;
+	//  - delta: for each output of the devices, the part of the mismatch that is the same for every candidate.
+	inline void convertNeighborhood(g2s::DataImage* kernel, std::vector<std::vector<int>>& neighborArrayVector, std::vector<std::vector<float> >& neighborValueArrayVector,
+		std::vector<std::vector<float> >& convertedNeighborValueArrayVector, std::vector<float>& delta){
+
+		unsigned indexCenter=0;
+		for (int i =  int(kernel->_dims.size()-1); i>=0 ; i--)
+		{
+			indexCenter=indexCenter*kernel->_dims[i]+kernel->_dims[i]/2;
+		}
+
+		// kernel weight of neighbor k for variable i, false if the neighbor does not contribute
+		auto weightOf=[&](size_t k, size_t i, float &weight){
+			unsigned indexInKernel=indexCenter;
+			if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i])){
+				weight=kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)];
+				return true;
+			}
+			return false;
+		};
+
+		for (size_t i = 0; i < _conversionTypeVector.size(); ++i)
+		{
+			for (size_t j = 0; j < _conversionTypeVector[i].size(); ++j)
+			{
+				const conversionType &conversion=_conversionTypeVector[i][j];
+				if(!conversion.isChannel()) continue;
+				for (size_t k = 0; k < neighborArrayVector.size(); ++k)
+				{
+					float weight=0.f;
+					convertedNeighborValueArrayVector[k].push_back(weightOf(k,i,weight) ? conversion.apply(weight,neighborValueArrayVector[k][i]) : 0.f);
+				}
+			}
+		}
+
+		for (size_t p = 0; p < _conversionTypeVectorConstVector.size(); ++p)
+		{
+			float sum=0;
+			for (size_t i = 0; i < _conversionTypeVectorConstVector[p].size(); ++i)
+			{
+				for (size_t j = 0; j < _conversionTypeVectorConstVector[p][i].size(); ++j)
+				{
+					const conversionType &conversion=_conversionTypeVectorConstVector[p][i][j];
+					if(!conversion.isChannel()) continue;
+					for (size_t k = 0; k < neighborArrayVector.size(); ++k)
+					{
+						float weight=0.f;
+						if(weightOf(k,i,weight))
+							sum+=_conversionCoefVectorConstVector[p][i][j]*conversion.apply(weight,neighborValueArrayVector[k][i]);
+					}
+				}
+			}
+			delta.push_back(sum);
+		}
+	}
+
 private:
 	inline void determineDistribution(float *errors, unsigned* encodedPosition, std::vector<std::vector<int>>& neighborArrayVector, std::vector<std::vector<float> >& neighborValueArrayVector,float seed, matchLocation verbatimRecord, float verbatimRadius=0.f, unsigned moduleID=0, bool fullStationary=false, unsigned variableOfInterest=0, float localk=0.f, int idTI4Sampling=-1, g2s::DataImage* localKernel=nullptr){
 		
@@ -374,102 +340,8 @@ private:
 		if(localKernel!=nullptr)
 			kernel=localKernel;
 
-		unsigned indexCenter=0;
-		for (int i =  int(kernel->_dims.size()-1); i>=0 ; i--)
-		{
-			indexCenter=indexCenter*kernel->_dims[i]+kernel->_dims[i]/2;
-		}
-
-		for (size_t i = 0; i < _conversionTypeVector.size(); ++i)
-		{
-
-			for (size_t j = 0; j < _conversionTypeVector[i].size(); ++j)
-			{
-				switch(_conversionTypeVector[i][j]){
-					case conversionType::P0:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*1.f);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}
-					break;
-					case conversionType::P1:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							//fprintf(stderr, "%d ==> %f\n", kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]),neighborValueArrayVector[k][i]);
-							if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*neighborValueArrayVector[k][i]);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}
-					break;
-					case conversionType::P2:
-						for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-						{
-							unsigned indexInKernel=indexCenter;
-							if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-								convertedNeighborValueArrayVector[k].push_back(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*neighborValueArrayVector[k][i]*neighborValueArrayVector[k][i]);
-							else
-								convertedNeighborValueArrayVector[k].push_back(0.f);
-						}
-					break;
-					case conversionType::MinMinus1:
-					case conversionType::MaxPlus1:
-					break;
-				}	
-			}
-		}
-
 		std::vector<float> delta;
-		//if(_completeTIs)
-		{
-			for (size_t p = 0; p < _conversionTypeVectorConstVector.size(); ++p)
-			{
-				float sum=0;
-				for (size_t i = 0; i < _conversionTypeVectorConstVector[p].size(); ++i)
-				{
-					for (size_t j = 0; j < _conversionTypeVectorConstVector[p][i].size(); ++j)
-					{
-						switch(_conversionTypeVectorConstVector[p][i][j]){
-							case conversionType::P0:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*1.f);
-								}
-							break;
-							case conversionType::P1:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									//fprintf(stderr, "%d ==> %f\n", kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]),neighborValueArrayVector[k][i]);
-									if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*neighborValueArrayVector[k][i]);
-								}
-							break;
-							case conversionType::P2:
-								for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-								{
-									unsigned indexInKernel=indexCenter;
-									if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i]))
-										sum+=_conversionCoefVectorConstVector[p][i][j]*(kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)]*neighborValueArrayVector[k][i]*neighborValueArrayVector[k][i]);
-								}
-							break;
-							case conversionType::MinMinus1:
-							case conversionType::MaxPlus1:
-							break;
-						}	
-					}
-				}
-				//fprintf(stderr, "%d ==> %f\n",delta.size(), sum);
-				delta.push_back(sum);
-			}
-		}
+		convertNeighborhood(kernel, neighborArrayVector, neighborValueArrayVector, convertedNeighborValueArrayVector, delta);
 
 		bool toUpdate[vectorSize];
 		std::fill(toUpdate,toUpdate+vectorSize,true);

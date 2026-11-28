@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-11-28
+
+- QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per variable, with `-norm 1`. L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.
+- The channel conversions of QS (`conversionType`) carry their parameters, and the neighbor conversion of `QuantileSamplingModule` is a single shared function. `test/qs_l1` compares the L1 mismatch map with a brute-force computation.
+
 ## 2026-11-11
 
 - The MATLAB interface is now built on the C++ MEX / MATLAB Data API (`src_interfaces/matlab_interface_modern.cpp`, R2018a+), ported onto the 1.0 interface template (result struct, `-legacy_output`, `-returnMeta`, job-grid JSON, browser transport). The C API interface (`matlab_interface.cpp`) remains available with `G2S_MATLAB_LEGACY_API=1`.

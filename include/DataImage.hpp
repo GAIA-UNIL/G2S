@@ -27,6 +27,7 @@
 #include <vector>
 #include "utils.hpp"
 #include "typeDefine.hpp"
+#include "l1Expansion.hpp"
 #include "OperationMatrix.hpp"
 
 char* loadRawData(const char * hash, size_t* outSize=nullptr);
@@ -536,12 +537,36 @@ class DataImage{
 			return value;
 		}
 
-		std::vector<std::vector<g2s::DataImage> > convertInput4Xcorr( std::vector<unsigned> fftSize, bool needCrossMeasurement, std::vector<std::vector<float> > categoriesValues){
+		// l1Expansions: one entry per variable, the continuous variables with an active expansion are
+		// compared with the L1 cosine expansion instead of L2 (see l1Expansion.hpp)
+		std::vector<std::vector<g2s::DataImage> > convertInput4Xcorr( std::vector<unsigned> fftSize, bool needCrossMeasurement, std::vector<std::vector<float> > categoriesValues,
+				const std::vector<g2s::L1Expansion> &l1Expansions=std::vector<g2s::L1Expansion>()){
 			std::vector<std::vector<g2s::DataImage> > output;
 			unsigned categoriesValuesIndex=0;
 			for (unsigned int i = 0; i < _nbVariable; ++i)
 			{
-				if(_types[i]==Continuous){
+				const bool isL1=(_types[i]==Continuous) && (i<l1Expansions.size()) && l1Expansions[i].active();
+				if(isL1){
+					// one cos and one sin channel per harmonic, in the order of generateCoefMatrix4Xcorr
+					output.push_back(std::vector<g2s::DataImage>());
+					for (unsigned int m = 0; m < l1Expansions[i].numberOfHarmonics(); ++m)
+					{
+						for (int sine = 0; sine < 2; ++sine)
+						{
+							const conversionType channel=l1Expansions[i].channel(m,sine);
+							output[i].push_back(g2s::DataImage(fftSize.size(),fftSize.data(),1));
+							g2s::DataImage &image=output[i].back();
+							memset(image._data,0,sizeof(float) * image.dataSize());
+							for (unsigned int j = i; j < dataSize(); j+=_nbVariable)
+							{
+								unsigned newIndex=image.dataSize()-1-image.corrd2Index(index2Corrd(j/_nbVariable));
+								image._data[newIndex] = (std::isnan( _data[j] ) ? 0.f : channel.apply(1.f,_data[j]));
+							}
+						}
+					}
+				}
+
+				if(_types[i]==Continuous && !isL1){
 					output.push_back(std::vector<g2s::DataImage>());
 					output[i].push_back(g2s::DataImage(fftSize.size(),fftSize.data(),1));
 					output[i].push_back(g2s::DataImage(fftSize.size(),fftSize.data(),1));
@@ -626,14 +651,18 @@ class DataImage{
 
 		void generateCoefMatrix4Xcorr(std::vector<g2s::OperationMatrix> &coefficientMatrix, std::vector<std::vector<conversionType> > &conversionTypeVectorMainVector,
 				 std::vector<std::vector<std::vector<conversionType> > > &conversionTypeVectorConstVector, std::vector<std::vector<std::vector<float> > > &conversionCoefVectorConstVector,
-				  bool forXMeasurement, std::vector<std::vector<float> > categoriesValues){
+				  bool forXMeasurement, std::vector<std::vector<float> > categoriesValues,
+				  const std::vector<g2s::L1Expansion> &l1Expansions=std::vector<g2s::L1Expansion>()){
 			unsigned categoriesValuesIndex=0;
 			int numberOfSubVariable=0;
 
 			for (unsigned int i = 0; i < _nbVariable; ++i)
 			{
 				if(_types[i]==Continuous){
-					numberOfSubVariable+=2;
+					if((i<l1Expansions.size()) && l1Expansions[i].active())
+						numberOfSubVariable+=2*l1Expansions[i].numberOfHarmonics();
+					else
+						numberOfSubVariable+=2;
 				}
 
 				if(_types[i]==Categorical){
@@ -655,24 +684,52 @@ class DataImage{
 			int subVariablePosition=0;
 			for (unsigned int i = 0; i < _nbVariable; ++i)
 			{
-				//conversionTypeVectorConstXMeasurement[i].push_back(P0);
+				//conversionTypeVectorConstXMeasurement[i].push_back(conversionType::P0);
 				//conversionCoefVectorConstXMeasurement[i].push_back(1.f);
 
-				if(_types[i]==Continuous){
+				const bool isL1=(_types[i]==Continuous) && (i<l1Expansions.size()) && l1Expansions[i].active();
+				if(isL1){
+					// -w|T-S| ~ -range*constant*w + range*sum_m a_m ( cos_m(T) w cos_m(S) + sin_m(T) w sin_m(S) )
+					// in data units, like L2. The constant term plays the role of S^2 in L2: a per-node
+					// constant if the TI is complete, a correlation with the TI mask otherwise.
+					const g2s::L1Expansion &expansion=l1Expansions[i];
 					std::vector<conversionType> convType;
-					convType.push_back(P0);
+					for (unsigned int m = 0; m < expansion.numberOfHarmonics(); ++m)
+					{
+						for (int sine = 0; sine < 2; ++sine)
+						{
+							convType.push_back(expansion.channel(m,sine));
+							regular.setVariableAt(subVariablePosition,subVariablePosition,expansion.range()*expansion.weights[m]);
+							subVariablePosition+=1;
+						}
+					}
+					if(forXMeasurement){
+						convType.push_back(conversionType::P0);
+						regular.setVariableAt(subVariablePosition,subVariablePosition,-expansion.range()*expansion.constant);
+						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition,1.f);
+						subVariablePosition+=1;
+					}else{
+						conversionTypeVectorConstRegular[i].push_back(conversionType::P0);
+						conversionCoefVectorConstRegular[i].push_back(-expansion.range()*expansion.constant);
+					}
+					conversionTypeVectorMainVector.push_back(convType);
+				}
+
+				if(_types[i]==Continuous && !isL1){
+					std::vector<conversionType> convType;
+					convType.push_back(conversionType::P0);
 					regular.setVariableAt(subVariablePosition,subVariablePosition,-1.f);
 					subVariablePosition+=1;
-					convType.push_back(P1);
+					convType.push_back(conversionType::P1);
 					regular.setVariableAt(subVariablePosition,subVariablePosition,2.f);
 					subVariablePosition+=1;
 					if(forXMeasurement){
-						convType.push_back(P2);
+						convType.push_back(conversionType::P2);
 						regular.setVariableAt(subVariablePosition,subVariablePosition,-1.f);
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition-2,1.f);
 						subVariablePosition+=1;
 					}else{
-						conversionTypeVectorConstRegular[i].push_back(P2);
+						conversionTypeVectorConstRegular[i].push_back(conversionType::P2);
 						conversionCoefVectorConstRegular[i].push_back(-1.f);
 					}
 					conversionTypeVectorMainVector.push_back(convType);
@@ -683,14 +740,14 @@ class DataImage{
 					for (unsigned int k = 0; k < numberOfCategorie; ++k)
 					{
 						std::vector<conversionType> convType;
-						convType.push_back(P1);
+						convType.push_back(conversionType::P1);
 						regular.setVariableAt(subVariablePosition,subVariablePosition,1.f);
 						subVariablePosition+=1;
 						conversionTypeVectorMainVector.push_back(convType);
 					}
 					if(forXMeasurement){
 						std::vector<conversionType> convType;
-						convType.push_back(P0);
+						convType.push_back(conversionType::P0);
 						regular.setVariableAt(subVariablePosition,subVariablePosition,-1.f);
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition,1.f);
 						subVariablePosition+=1;
@@ -720,11 +777,11 @@ class DataImage{
 					std::vector<float> coef;
 					std::vector<conversionType> convType;
 					coef.push_back(-1.f);
-					convType.push_back(P0);
+					convType.push_back(conversionType::P0);
 					coef.push_back(2.f);
-					convType.push_back(P1);
+					convType.push_back(conversionType::P1);
 					coef.push_back(-1.f);
-					if(needCrossMeasurement)convType.push_back(P2);
+					if(needCrossMeasurement)convType.push_back(conversionType::P2);
 					variablesCoefficientMainVector.push_back(coef);
 					conversionTypeVectorMainVector.push_back(convType);
 				}
@@ -736,7 +793,7 @@ class DataImage{
 						std::vector<float> coef;
 						std::vector<conversionType> convType;
 						coef.push_back(1);
-						convType.push_back(P1);
+						convType.push_back(conversionType::P1);
 						variablesCoefficientMainVector.push_back(coef);
 						conversionTypeVectorMainVector.push_back(convType);
 					}
