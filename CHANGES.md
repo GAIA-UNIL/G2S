@@ -3,7 +3,12 @@
 ## 2026-11-28
 
 - QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per variable, with `-norm 1`. L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.
-- The channel conversions of QS (`conversionType`) carry their parameters, and the neighbor conversion of `QuantileSamplingModule` is a single shared function. `test/qs_l1` compares the L1 mismatch map with a brute-force computation.
+- The legacy `ds-l` accepts the same L1 settings. When every variable uses L1, `-th` is the mean absolute difference as a fraction of the range and is not squared.
+- `-l1k` has no upper limit; a warning is recorded above 10 harmonics.
+- Command line: a token starting with `-` followed by a digit or a dot is read as a value, not as a flag, for every algorithm (e.g., `-l1r -2.5:4`). No flag name starts with a digit or a dot.
+- Fixed: the terms of the mismatch that are the same for every candidate are now listed per neighbor column (one per continuous variable, one per category). A continuous variable placed after a categorical one read the column of a category before; this changes the reported error of such runs, not the L2 results of continuous-only runs.
+- Fixed: with several categorical variables, the training-image indicators and `computeMagninals` used the categories of the first categorical variable for all of them.
+- The channel conversions (`conversionType`) carry their parameters, and the neighbor conversion is a single function shared by `QuantileSamplingModule` and `ThresholdSamplingModule` (`SamplingModule::convertNeighborhood`). The L1 command-line settings are in `include/l1Options.hpp`. `test/qs_l1` compares the L1 mismatch map with a brute-force computation.
 
 ## 2026-11-11
 

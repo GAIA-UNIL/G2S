@@ -604,6 +604,7 @@ class DataImage{
 							output[i][k]._data[newIndex] = (_data[j] == categoriesValues[categoriesValuesIndex][k]);
 						}
 					}
+					categoriesValuesIndex++;
 				}
 				if(needCrossMeasurement){
 					output[i].push_back(g2s::DataImage(fftSize.size(),fftSize.data(),1));
@@ -643,6 +644,7 @@ class DataImage{
 							marginal[i][k]+=(_data[j] == categoriesValues[categoriesValuesIndex][k]);
 						}
 					}
+					categoriesValuesIndex++;
 				}
 			}
 
@@ -655,6 +657,10 @@ class DataImage{
 				  const std::vector<g2s::L1Expansion> &l1Expansions=std::vector<g2s::L1Expansion>()){
 			unsigned categoriesValuesIndex=0;
 			int numberOfSubVariable=0;
+			// The neighbor values reach the sampling module with one column per continuous variable and
+			// one column per category (see simulation.hpp). The terms that are the same for every
+			// candidate are listed per column, like the channels of conversionTypeVectorMainVector.
+			unsigned numberOfNeighborColumn=_nbVariable;
 
 			for (unsigned int i = 0; i < _nbVariable; ++i)
 			{
@@ -667,6 +673,7 @@ class DataImage{
 
 				if(_types[i]==Categorical){
 					numberOfSubVariable+=categoriesValues[categoriesValuesIndex].size();
+					numberOfNeighborColumn+=categoriesValues[categoriesValuesIndex].size()-1;
 					categoriesValuesIndex++;
 				}
 				numberOfSubVariable+=forXMeasurement;
@@ -675,13 +682,14 @@ class DataImage{
 			g2s::OperationMatrix regular(numberOfSubVariable);
 			g2s::OperationMatrix XMeasurement(numberOfSubVariable);
 
-			std::vector<std::vector<conversionType> > conversionTypeVectorConstRegular(_nbVariable);
-			std::vector<std::vector<float> > conversionCoefVectorConstRegular(_nbVariable);
+			std::vector<std::vector<conversionType> > conversionTypeVectorConstRegular(numberOfNeighborColumn);
+			std::vector<std::vector<float> > conversionCoefVectorConstRegular(numberOfNeighborColumn);
 			std::vector<std::vector<conversionType> > conversionTypeVectorConstXMeasurement(_nbVariable);
 			std::vector<std::vector<float> > conversionCoefVectorConstXMeasurement(_nbVariable);
 
 			categoriesValuesIndex=0;
 			int subVariablePosition=0;
+			unsigned neighborColumn=0;
 			for (unsigned int i = 0; i < _nbVariable; ++i)
 			{
 				//conversionTypeVectorConstXMeasurement[i].push_back(conversionType::P0);
@@ -709,8 +717,8 @@ class DataImage{
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition,1.f);
 						subVariablePosition+=1;
 					}else{
-						conversionTypeVectorConstRegular[i].push_back(conversionType::P0);
-						conversionCoefVectorConstRegular[i].push_back(-expansion.range()*expansion.constant);
+						conversionTypeVectorConstRegular[neighborColumn].push_back(conversionType::P0);
+						conversionCoefVectorConstRegular[neighborColumn].push_back(-expansion.range()*expansion.constant);
 					}
 					conversionTypeVectorMainVector.push_back(convType);
 				}
@@ -729,11 +737,13 @@ class DataImage{
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition-2,1.f);
 						subVariablePosition+=1;
 					}else{
-						conversionTypeVectorConstRegular[i].push_back(conversionType::P2);
-						conversionCoefVectorConstRegular[i].push_back(-1.f);
+						conversionTypeVectorConstRegular[neighborColumn].push_back(conversionType::P2);
+						conversionCoefVectorConstRegular[neighborColumn].push_back(-1.f);
 					}
 					conversionTypeVectorMainVector.push_back(convType);
 				}
+
+				if(_types[i]==Continuous) neighborColumn+=1;
 
 				if(_types[i]==Categorical){
 					unsigned numberOfCategorie=categoriesValues[categoriesValuesIndex].size();
@@ -753,6 +763,7 @@ class DataImage{
 						subVariablePosition+=1;
 						conversionTypeVectorMainVector.push_back(convType);
 					}
+					neighborColumn+=numberOfCategorie;
 					categoriesValuesIndex++;
 				}
 			}

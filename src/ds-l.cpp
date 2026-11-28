@@ -26,6 +26,7 @@
 #include "DataImage.hpp"
 #include "jobManager.hpp"
 #include "jobReporting.hpp"
+#include "l1Options.hpp"
 
 #include "sharedMemoryManager.hpp"
 #include "CPUThreadDevice.hpp"
@@ -284,6 +285,9 @@ int main(int argc, char const *argv[]) {
 		threshold=atof((arg.find("-th")->second).c_str());
 	}
 	arg.erase("-th");
+
+	// mismatch of the continuous variables: -norm, with the settings of the L1 cosine expansion
+	g2s::L1Options l1Options=g2s::readL1Options(arg, reportFile, run);
 
 	if (arg.count("-f") == 1)
 	{
@@ -748,14 +752,40 @@ int main(int argc, char const *argv[]) {
 	std::vector<g2s::OperationMatrix> coefficientMatrix;
 	std::vector<std::vector<std::vector<conversionType> > > conversionTypeVectorConstVector;
 	std::vector<std::vector<std::vector<float> > > conversionCoefVectorConstVector;
-	TIs[0].generateCoefMatrix4Xcorr(coefficientMatrix, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, needCrossMeasurement, categoriesValues);
+	// L1 variables: the continuous variables requested with -norm 1 get a cosine expansion
+	std::vector<g2s::L1Expansion> l1Expansions;
+	if(!g2s::makeL1Expansions(l1Options, TIs, DI, reportFile, l1Expansions)) return 0;
+
+	// The candidates are accepted on a normalised mismatch (see ThresholdSamplingModule):
+	//  - L2, and any mix of variables: the squared threshold, as before;
+	//  - every variable in L1: the threshold itself, as the mean absolute difference in fraction of the
+	//    normalisation range. The module divides the mismatch by constant*range*sum(w) if the TIs are
+	//    complete, and by sum(w) otherwise, which the factor below brings back to range*sum(w).
+	float acceptanceThreshold=threshold*threshold;
+	{
+		bool allL1=!l1Expansions.empty();
+		double constantSum=0.;
+		double rangeSum=0.;
+		for (size_t i = 0; i < l1Expansions.size(); ++i)
+		{
+			allL1&=l1Expansions[i].active();
+			constantSum+=l1Expansions[i].constant;
+			rangeSum+=l1Expansions[i].range();
+		}
+		if(allL1){
+			acceptanceThreshold=(needCrossMeasurement ? threshold*float(rangeSum/l1Expansions.size()) : threshold/float(constantSum/l1Expansions.size()));
+			fprintf(reportFile, "-th : every variable uses L1, the threshold is the mean absolute difference in fraction of the range\n");
+		}
+	}
+
+	TIs[0].generateCoefMatrix4Xcorr(coefficientMatrix, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, needCrossMeasurement, categoriesValues, l1Expansions);
 
 
 	for (size_t i = 0; i < TIs.size(); ++i)
 	{
 		SharedMemoryManager* smm=new SharedMemoryManager(TIs[i]._dims);
 
-		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues);
+		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues, l1Expansions);
 
 		for (size_t j = 0; j < variablesImages.size(); ++j)
 		{
@@ -797,7 +827,7 @@ int main(int argc, char const *argv[]) {
 		sharedMemoryManagerVector.push_back(smm);
 	}
 	
-	ThresholdSamplingModule TSM(computeDeviceModuleArray, &kernel, threshold*threshold, mer, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, noVerbatim, !needCrossMeasurement, nbThreads);
+	ThresholdSamplingModule TSM(computeDeviceModuleArray, &kernel, acceptanceThreshold, mer, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, noVerbatim, !needCrossMeasurement, nbThreads);
 	// run DS
 	std::vector<g2s::DataImage > kernels;
 	auto begin = std::chrono::high_resolution_clock::now();

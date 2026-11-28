@@ -57,6 +57,7 @@ typedef unsigned jobIdType;
 #include "simulationAugmentedDim.hpp"
 #include "quantileSamplingModule.hpp"
 #include "jobReporting.hpp"
+#include "l1Options.hpp"
 #include "qsDistributedUtils.hpp"
 #include "qsPaddingUtils.hpp"
 #include "qsTransformUtils.hpp"
@@ -354,12 +355,7 @@ void printHelp(){
 	printf ("QuickSampling (qs)\n");
 	printf ("Required: -ti <training image> -di <destination image> -dt <types> -k <candidates> -n <neighbors>\n");
 	printf ("Common: -ki <kernel> -sp <path> -s <seed> -j <threads> -fs --forceSimulation -cti -csim\n");
-	printf ("Mismatch of continuous variables (one value for all variables, or one per variable):\n");
-	printf ("  -norm <1|2 ...>      2: squared difference, L2 (default); 1: absolute difference, L1, as a cosine expansion\n");
-	printf ("  -l1k <K ...>         number of harmonics of the L1 expansion (default 3); cost: 2K FFTs per node instead of 2\n");
-	printf ("  -l1w <fourier|minimax ...>  weights of the harmonics: fourier (default, lower bound of L1) or minimax (smallest maximum error)\n");
-	printf ("  -l1r <min:max|auto ...>     range normalised to [0,1] (default auto: TI and conditioning data); values outside are clamped;\n");
-	printf ("                       write a negative minimum with a leading colon, e.g. :-2.5:4\n");
+	g2s::printL1Help();
 	printf ("Local controls: -ii <ti index map> -ni <neighbor-count map> -kii <kernel-index map> -kvi <candidate-count map>\n");
 	printf ("Deterministic search-pattern transforms, CPU only:\n");
 	printf ("  -rmi <rotation map>  2D: 1 channel angle in radians; 3D: 4 channels quaternion (qx,qy,qz,qw)\n");
@@ -825,81 +821,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	arg.erase("-wPO");
 
 	// mismatch of the continuous variables: -norm, with the settings of the L1 cosine expansion
-	// each of them takes one value for all the variables, or one value per variable
-	std::vector<bool> l1RequestVector;				// -norm : true -> L1, false -> L2
-	std::vector<unsigned> l1HarmonicsVector;			// -l1k
-	std::vector<g2s::L1WeightType> l1WeightTypeVector;	// -l1w
-	std::vector<bool> l1RangeIsAutoVector;				// -l1r
-	std::vector<std::pair<float,float> > l1RangeVector;
-
-	for (auto val=arg.lower_bound("-norm"); val!=arg.upper_bound("-norm"); val++){
-		std::string value=val->second;
-		if(!value.empty() && (value[0]=='L' || value[0]=='l')) value=value.substr(1);
-		char* endOfValue=nullptr;
-		const float norm=strtof(value.c_str(),&endOfValue);
-		if(value.empty() || *endOfValue!='\0' || (norm!=1.f && norm!=2.f)){
-			fprintf(reportFile,"-norm : '%s' is not valid, use 1 (L1) or 2 (L2)\n",val->second.c_str());
-			run=false;
-			continue;
-		}
-		l1RequestVector.push_back(norm==1.f);
-	}
-	arg.erase("-norm");
-
-	for (auto val=arg.lower_bound("-l1k"); val!=arg.upper_bound("-l1k"); val++){
-		char* endOfValue=nullptr;
-		const float numberOfHarmonics=strtof(val->second.c_str(),&endOfValue);
-		if(val->second.empty() || *endOfValue!='\0' || numberOfHarmonics<1.f || numberOfHarmonics>1024.f || std::floor(numberOfHarmonics)!=numberOfHarmonics){
-			fprintf(reportFile,"-l1k : '%s' is not valid, use an integer number of harmonics >= 1\n",val->second.c_str());
-			run=false;
-			continue;
-		}
-		l1HarmonicsVector.push_back(unsigned(numberOfHarmonics));
-	}
-	arg.erase("-l1k");
-
-	for (auto val=arg.lower_bound("-l1w"); val!=arg.upper_bound("-l1w"); val++){
-		if(val->second=="fourier"){
-			l1WeightTypeVector.push_back(g2s::L1_FOURIER);
-		}else if(val->second=="minimax"){
-			l1WeightTypeVector.push_back(g2s::L1_MINIMAX);
-		}else{
-			fprintf(reportFile,"-l1w : '%s' is not valid, use fourier or minimax\n",val->second.c_str());
-			run=false;
-		}
-	}
-	arg.erase("-l1w");
-
-	for (auto val=arg.lower_bound("-l1r"); val!=arg.upper_bound("-l1r"); val++){
-		if(val->second=="auto"){
-			l1RangeIsAutoVector.push_back(true);
-			l1RangeVector.push_back(std::make_pair(0.f,1.f));
-			continue;
-		}
-		// min:max, with an optional leading colon that protects a negative minimum from being read as a flag
-		std::string value=val->second;
-		if(!value.empty() && value[0]==':') value=value.substr(1);
-		const size_t separator=value.find(':');
-		char* endOfMin=nullptr;
-		char* endOfMax=nullptr;
-		float rangeMin=std::nanf("0");
-		float rangeMax=std::nanf("0");
-		if(separator!=std::string::npos && separator>0 && separator+1<value.size()){
-			const std::string minString=value.substr(0,separator);
-			const std::string maxString=value.substr(separator+1);
-			rangeMin=strtof(minString.c_str(),&endOfMin);
-			rangeMax=strtof(maxString.c_str(),&endOfMax);
-			if(*endOfMin!='\0' || *endOfMax!='\0') rangeMin=std::nanf("0");
-		}
-		if(!std::isfinite(rangeMin) || !std::isfinite(rangeMax) || !(rangeMin<rangeMax)){
-			fprintf(reportFile,"-l1r : '%s' is not valid, use min:max with min<max, or auto\n",val->second.c_str());
-			run=false;
-			continue;
-		}
-		l1RangeIsAutoVector.push_back(false);
-		l1RangeVector.push_back(std::make_pair(rangeMin,rangeMax));
-	}
-	arg.erase("-l1r");
+	g2s::L1Options l1Options=g2s::readL1Options(arg, reportFile, run);
 
 	//add extra paremetre here
 	float alpha=0;
@@ -1614,61 +1536,8 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	}
 
 	// L1 variables: the continuous variables requested with -norm 1 get a cosine expansion
-	std::vector<g2s::L1Expansion> l1Expansions(DI._types.size());
-	{
-		const size_t nbVariable=DI._types.size();
-		const std::pair<const char*,size_t> perVariableSettings[]={
-			{"-norm",l1RequestVector.size()},{"-l1k",l1HarmonicsVector.size()},{"-l1w",l1WeightTypeVector.size()},{"-l1r",l1RangeVector.size()}};
-		for (const auto &setting : perVariableSettings)
-		{
-			if(setting.second>1 && setting.second!=nbVariable){
-				fprintf(reportFile, "%s : %zu values for %zu variables, use one value or one per variable ==> simulation interrupted !!\n", setting.first, setting.second, nbVariable);
-				return 0;
-			}
-		}
-		for (size_t i = 0; i < nbVariable; ++i)
-		{
-			if(l1RequestVector.empty() || !l1RequestVector[i%l1RequestVector.size()]) continue;
-			if(DI._types[i]!=g2s::DataImage::VariableType::Continuous){
-				if(l1RequestVector.size()>1)
-					fprintf(reportFile, "-norm : variable %zu is categorical, L1 is ignored for it\n", i);
-				continue;
-			}
-			const unsigned numberOfHarmonics=(l1HarmonicsVector.empty() ? 3 : l1HarmonicsVector[i%l1HarmonicsVector.size()]);
-			const g2s::L1WeightType weightType=(l1WeightTypeVector.empty() ? g2s::L1_FOURIER : l1WeightTypeVector[i%l1WeightTypeVector.size()]);
-			float rangeMin=0.f;
-			float rangeMax=1.f;
-			if(l1RangeVector.empty() || l1RangeIsAutoVector[i%l1RangeVector.size()]){
-				// range of the values that can be compared: the TIs and the conditioning data
-				rangeMin=INFINITY;
-				rangeMax=-INFINITY;
-				for (size_t im = 0; im <= TIs.size(); ++im)
-				{
-					g2s::DataImage &image=(im<TIs.size() ? TIs[im] : DI);
-					for (unsigned int j = i; j < image.dataSize(); j+=image._nbVariable)
-					{
-						if(std::isnan(image._data[j])) continue;
-						rangeMin=std::min(rangeMin,image._data[j]);
-						rangeMax=std::max(rangeMax,image._data[j]);
-					}
-				}
-				if(!std::isfinite(rangeMin) || !std::isfinite(rangeMax)){
-					fprintf(reportFile, "-norm : variable %zu has no finite value to set the L1 range, use -l1r ==> simulation interrupted !!\n", i);
-					return 0;
-				}
-				if(!(rangeMin<rangeMax)) rangeMax=rangeMin+1.f; // constant variable: any range fits
-			}else{
-				rangeMin=l1RangeVector[i%l1RangeVector.size()].first;
-				rangeMax=l1RangeVector[i%l1RangeVector.size()].second;
-			}
-			bool minimaxFailed=false;
-			l1Expansions[i]=g2s::makeL1Expansion(numberOfHarmonics, weightType, rangeMin, rangeMax, &minimaxFailed);
-			if(minimaxFailed)
-				fprintf(reportFile, "-l1w : the minimax fit failed for variable %zu, the fourier weights are used\n", i);
-			fprintf(reportFile, "variable %zu : L1 mismatch, %u harmonic(s), %s weights, range [%g, %g]\n", i, numberOfHarmonics,
-				(weightType==g2s::L1_MINIMAX && !minimaxFailed) ? "minimax" : "fourier", rangeMin, rangeMax);
-		}
-	}
+	std::vector<g2s::L1Expansion> l1Expansions;
+	if(!g2s::makeL1Expansions(l1Options, TIs, DI, reportFile, l1Expansions)) return 0;
 
 	std::vector<std::vector<conversionType> > conversionTypeVectorMainVector;
 	std::vector<g2s::OperationMatrix> coefficientMatrix;

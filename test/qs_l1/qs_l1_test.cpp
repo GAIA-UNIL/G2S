@@ -331,6 +331,43 @@ int main(){
 		CHECK(difference<1e-4,"values outside the range are not clamped: %g",difference);
 	}
 
+	// 5. the constant terms follow the columns of the neighbor values (one per continuous variable,
+	//    one per category), so a continuous variable placed after a categorical one reads its own column
+	{
+		const unsigned dims[2]={4,4};
+		g2s::DataImage image(2,(unsigned*)dims,3);
+		image._types[0]=g2s::DataImage::VariableType::Categorical;
+		std::vector<std::vector<float> > categoriesValues(1,std::vector<float>({0.f,1.f,2.f}));
+		std::vector<g2s::L1Expansion> l1Expansions(3);
+		l1Expansions[2]=g2s::makeL1Expansion(3,g2s::L1_FOURIER,0.f,1.f);
+		std::vector<g2s::OperationMatrix> coefficientMatrix;
+		std::vector<std::vector<conversionType> > mainVector;
+		std::vector<std::vector<std::vector<conversionType> > > constVector;
+		std::vector<std::vector<std::vector<float> > > constCoefVector;
+		image.generateCoefMatrix4Xcorr(coefficientMatrix, mainVector, constVector, constCoefVector, false, categoriesValues, l1Expansions);
+		// columns: 3 categories, the L2 variable, the L1 variable
+		CHECK(constVector.size()==1 && constVector[0].size()==5,"constant terms: %zu columns instead of 5",constVector.empty() ? size_t(0) : constVector[0].size());
+		if(constVector.size()==1 && constVector[0].size()==5){
+			for (int column = 0; column < 3; ++column)
+				CHECK(constVector[0][column].empty(),"constant term on the column of category %d",column);
+			CHECK(constVector[0][3].size()==1 && constVector[0][3][0]==conversionType::P2,"the L2 constant term is not on column 3");
+			CHECK(constVector[0][4].size()==1 && constVector[0][4][0]==conversionType::P0,"the L1 constant term is not on column 4");
+		}
+		CHECK(mainVector.size()==5,"%zu channel groups instead of 5",mainVector.size());
+		printf("\nconstant terms follow the neighbor columns after a categorical variable\n");
+	}
+
+	// 6. command line: a token starting with '-' and a digit or a dot is a value, not a flag
+	{
+		const char* argv[]={"qs","-l1r","-2.5:4","-k","1.2","-w","-.5","-3","-dt","0"};
+		std::multimap<std::string, std::string> arg=g2s::argumentReader(10,argv);
+		CHECK(arg.count("-l1r")==1 && arg.find("-l1r")->second=="-2.5:4","-l1r did not keep its negative value");
+		CHECK(arg.count("-w")==2,"-w has %zu values instead of 2",arg.count("-w"));
+		CHECK(arg.count("-2.5:4")==0 && arg.count("-.5")==0 && arg.count("-3")==0,"a negative number was read as a flag");
+		CHECK(arg.count("-k")==1 && arg.count("-dt")==1,"regular flags are lost");
+		printf("negative values are read as values on the command line\n");
+	}
+
 	if(failures){
 		fprintf(stderr,"%d failure(s)\n",failures);
 		return 1;

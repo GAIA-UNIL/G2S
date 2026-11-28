@@ -256,62 +256,11 @@ public:
 	}
 
 public:
-	// Turns the neighborhood into what the compute devices expect:
-	//  - convertedNeighborValueArrayVector: for each neighbor, one kernel-weighted value per channel
-	//    (see conversionType), 0 where the neighbor is outside the kernel or not informed;
-	//  - delta: for each output of the devices, the part of the mismatch that is the same for every candidate.
+	// see SamplingModule::convertNeighborhood
 	inline void convertNeighborhood(g2s::DataImage* kernel, std::vector<std::vector<int>>& neighborArrayVector, std::vector<std::vector<float> >& neighborValueArrayVector,
 		std::vector<std::vector<float> >& convertedNeighborValueArrayVector, std::vector<float>& delta){
-
-		unsigned indexCenter=0;
-		for (int i =  int(kernel->_dims.size()-1); i>=0 ; i--)
-		{
-			indexCenter=indexCenter*kernel->_dims[i]+kernel->_dims[i]/2;
-		}
-
-		// kernel weight of neighbor k for variable i, false if the neighbor does not contribute
-		auto weightOf=[&](size_t k, size_t i, float &weight){
-			unsigned indexInKernel=indexCenter;
-			if(kernel->indexWithDelta(indexInKernel, indexCenter, neighborArrayVector[k]) && !std::isnan(neighborValueArrayVector[k][i])){
-				weight=kernel->_data[indexInKernel*kernel->_nbVariable+(i%kernel->_nbVariable)];
-				return true;
-			}
-			return false;
-		};
-
-		for (size_t i = 0; i < _conversionTypeVector.size(); ++i)
-		{
-			for (size_t j = 0; j < _conversionTypeVector[i].size(); ++j)
-			{
-				const conversionType &conversion=_conversionTypeVector[i][j];
-				if(!conversion.isChannel()) continue;
-				for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-				{
-					float weight=0.f;
-					convertedNeighborValueArrayVector[k].push_back(weightOf(k,i,weight) ? conversion.apply(weight,neighborValueArrayVector[k][i]) : 0.f);
-				}
-			}
-		}
-
-		for (size_t p = 0; p < _conversionTypeVectorConstVector.size(); ++p)
-		{
-			float sum=0;
-			for (size_t i = 0; i < _conversionTypeVectorConstVector[p].size(); ++i)
-			{
-				for (size_t j = 0; j < _conversionTypeVectorConstVector[p][i].size(); ++j)
-				{
-					const conversionType &conversion=_conversionTypeVectorConstVector[p][i][j];
-					if(!conversion.isChannel()) continue;
-					for (size_t k = 0; k < neighborArrayVector.size(); ++k)
-					{
-						float weight=0.f;
-						if(weightOf(k,i,weight))
-							sum+=_conversionCoefVectorConstVector[p][i][j]*conversion.apply(weight,neighborValueArrayVector[k][i]);
-					}
-				}
-			}
-			delta.push_back(sum);
-		}
+		SamplingModule::convertNeighborhood(kernel, _conversionTypeVector, _conversionTypeVectorConstVector, _conversionCoefVectorConstVector,
+			neighborArrayVector, neighborValueArrayVector, convertedNeighborValueArrayVector, delta);
 	}
 
 private:

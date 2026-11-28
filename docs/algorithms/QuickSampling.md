@@ -54,9 +54,9 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-nV` | No Verbatim, i.e. prohibits neighbors in the training image to be neighbors in the simulation. (experimental). | |
 | `--forceSimulation` | Restimulate a value even if already existing. | |
 | `-norm` | Mismatch used for continuous variables: 2 &rarr; squared difference, L2 (default); 1 &rarr; absolute difference, L1, computed as a truncated cosine expansion (see [L1 mismatch](#l1-mismatch-for-continuous-variables)). One value for all variables or one value per variable (e.g., <code>'-norm',2,1</code>); ignored for categorical variables. | |
-| `-l1k` | Number of harmonics K of the L1 expansion &#x2208; [1 &infin;], default 3. A larger K is closer to the true L1 and costs more: 2K FFTs per node and 2K transformed copies of the training image, instead of 2 for L2. One value or one per variable. | |
+| `-l1k` | Number of harmonics K of the L1 expansion &#x2208; [1 &infin;], default 3. A larger K is closer to the true L1 and costs more: 2K FFTs per node and 2K transformed copies of the training image, instead of 2 for L2. No upper limit, a warning is reported above 10. One value or one per variable. | |
 | `-l1w` | Weights of the harmonics of the L1 expansion: `fourier` (default; the result never exceeds the true L1 mismatch) or `minimax` (smallest maximum error, no bound). One value or one per variable. | |
-| `-l1r` | Range of values `min:max` that the L1 expansion maps to [0, 1], or `auto` (default: minimum and maximum over the training images and the conditioning data). Values outside the range are clamped to it for the comparison only. A negative minimum needs a leading colon (e.g., `:-2.5:4`), otherwise it would be read as a flag. One value or one per variable. | |
+| `-l1r` | Range of values `min:max` that the L1 expansion maps to [0, 1], or `auto` (default: minimum and maximum over the training images and the conditioning data). Values outside the range are clamped to it for the comparison only. Both bounds can be negative (e.g., `-2.5:4`). One value or one per variable. | |
 
 ### L1 mismatch for continuous variables
 
