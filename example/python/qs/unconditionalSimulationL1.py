@@ -31,16 +31,28 @@ resultL1 = g2s('-a','qs',
                '-j',0.5,
                '-cn',1);
 
+# L1 with explicit settings: 5 harmonics, minimax weights, range of the 8-bit image
+# more harmonics are closer to the true L1 and cost more (about x3 the time of L2 for 5)
+resultL1Custom = g2s('-a','qs',
+               '-ti',ti,
+               '-di',numpy.zeros((200,200))*numpy.nan,
+               '-dt',[0],
+               '-k',1.2,
+               '-n',50,
+               '-s',100,
+               '-j',0.5,
+               '-cn',1,
+               '-l1k',5,
+               '-l1w','minimax',
+               '-l1r','0:255');
+
 #Display results
-fig, (ax1, ax2, ax3) = plt.subplots(1, 3,figsize=(10,4))
+fig, axes = plt.subplots(1, 4,figsize=(13,4))
 fig.suptitle('QS Unconditional simulation, L2 and L1 mismatch',size='xx-large')
-ax1.imshow(ti)
-ax1.set_title('Training image');
-ax1.axis('off');
-ax2.imshow(resultL2["simulation"])
-ax2.set_title('Simulation L2 (default)');
-ax2.axis('off');
-ax3.imshow(resultL1["simulation"])
-ax3.set_title('Simulation L1 (-cn 1)');
-ax3.axis('off');
+images=[ti, resultL2["simulation"], resultL1["simulation"], resultL1Custom["simulation"]]
+titles=['Training image','L2 (default)','L1 (-cn 1)','L1, 5 harmonics, minimax']
+for ax, image, title in zip(axes, images, titles):
+    ax.imshow(image)
+    ax.set_title(title);
+    ax.axis('off');
 plt.show()
