@@ -18,7 +18,7 @@
 #ifndef L1_OPTIONS_HPP
 #define L1_OPTIONS_HPP
 
-// Command-line settings of the L1 mismatch (-norm, -l1k, -l1w, -l1r), shared by the algorithms that
+// Command-line settings of the L1 mismatch (-cn / -cnorm, -l1k, -l1w, -l1r), shared by the algorithms that
 // compute their mismatch with cross-correlations (qs, ds-l). See l1Expansion.hpp for the method.
 
 #include <cmath>
@@ -38,9 +38,9 @@ namespace g2s{
 // Above this number of harmonics a warning is reported; there is no upper limit.
 const unsigned l1HarmonicsWarningThreshold=10;
 
-// Each setting holds one value for all the variables, or one value per variable.
+// Each setting holds one value for all the continuous variables, or one value per continuous variable.
 struct L1Options{
-	std::vector<bool> isL1;						// -norm : true -> L1, false -> L2
+	std::vector<bool> isL1;						// -cn / -cnorm : true -> L1, false -> L2
 	std::vector<unsigned> harmonics;				// -l1k
 	std::vector<L1WeightType> weightType;			// -l1w
 	std::vector<bool> rangeIsAuto;					// -l1r
@@ -48,8 +48,8 @@ struct L1Options{
 };
 
 inline void printL1Help(){
-	printf ("Mismatch of continuous variables (one value for all variables, or one per variable):\n");
-	printf ("  -norm <1|2 ...>      2: squared difference, L2 (default); 1: absolute difference, L1, as a cosine expansion\n");
+	printf ("Mismatch of continuous variables (one value for all of them, or one per continuous variable):\n");
+	printf ("  -cn, -cnorm <1|2 ...>  2: squared difference, L2 (default); 1: absolute difference, L1, as a cosine expansion\n");
 	printf ("  -l1k <K ...>         number of harmonics of the L1 expansion (default 3); cost: 2K FFTs per node instead of 2\n");
 	printf ("  -l1w <fourier|minimax ...>  weights of the harmonics: fourier (default, lower bound of L1) or minimax (smallest maximum error)\n");
 	printf ("  -l1r <min:max|auto ...>     range normalised to [0,1] (default auto: TI and conditioning data); values outside are clamped\n");
@@ -59,19 +59,25 @@ inline void printL1Help(){
 inline L1Options readL1Options(std::multimap<std::string, std::string> &arg, FILE* reportFile, bool &run){
 	L1Options options;
 
-	for (auto val=arg.lower_bound("-norm"); val!=arg.upper_bound("-norm"); val++){
+	// -cn / -cnorm, the flag of the continuous norm in as and ds
+	std::vector<std::pair<std::string,std::string> > normValues;
+	for (const char* flag : {"-cn","-cnorm"})
+	{
+		for (auto val=arg.lower_bound(flag); val!=arg.upper_bound(flag); val++) normValues.push_back(*val);
+		arg.erase(flag);
+	}
+	for (auto val=normValues.begin(); val!=normValues.end(); val++){
 		std::string value=val->second;
 		if(!value.empty() && (value[0]=='L' || value[0]=='l')) value=value.substr(1);
 		char* endOfValue=nullptr;
 		const float norm=strtof(value.c_str(),&endOfValue);
 		if(value.empty() || *endOfValue!='\0' || (norm!=1.f && norm!=2.f)){
-			fprintf(reportFile,"-norm : '%s' is not valid, use 1 (L1) or 2 (L2)\n",val->second.c_str());
+			fprintf(reportFile,"%s : '%s' is not valid, use 1 (L1) or 2 (L2)\n",val->first.c_str(),val->second.c_str());
 			run=false;
 			continue;
 		}
 		options.isL1.push_back(norm==1.f);
 	}
-	arg.erase("-norm");
 
 	for (auto val=arg.lower_bound("-l1k"); val!=arg.upper_bound("-l1k"); val++){
 		char* endOfValue=nullptr;
@@ -135,34 +141,39 @@ inline L1Options readL1Options(std::multimap<std::string, std::string> &arg, FIL
 }
 
 // Builds the expansion of each variable of DI: active for the continuous variables requested with
-// -norm 1, inactive for the others. Returns false, after reporting why, if the run must stop.
+// -cn 1, inactive for the others. Returns false, after reporting why, if the run must stop.
 inline bool makeL1Expansions(const L1Options &options, std::vector<DataImage> &TIs, DataImage &DI, FILE* reportFile, std::vector<L1Expansion> &l1Expansions){
 	const size_t nbVariable=DI._types.size();
 	l1Expansions.assign(nbVariable,L1Expansion());
 
+	// the settings are given for the continuous variables only, like -cn in as and ds
+	size_t nbContinuousVariable=0;
+	for (size_t i = 0; i < nbVariable; ++i)
+	{
+		nbContinuousVariable+=(DI._types[i]==DataImage::VariableType::Continuous);
+	}
+
 	const std::pair<const char*,size_t> perVariableSettings[]={
-		{"-norm",options.isL1.size()},{"-l1k",options.harmonics.size()},{"-l1w",options.weightType.size()},{"-l1r",options.range.size()}};
+		{"-cn",options.isL1.size()},{"-l1k",options.harmonics.size()},{"-l1w",options.weightType.size()},{"-l1r",options.range.size()}};
 	for (const auto &setting : perVariableSettings)
 	{
-		if(setting.second>1 && setting.second!=nbVariable){
-			fprintf(reportFile, "%s : %zu values for %zu variables, use one value or one per variable ==> simulation interrupted !!\n", setting.first, setting.second, nbVariable);
+		if(setting.second>1 && setting.second!=nbContinuousVariable){
+			fprintf(reportFile, "%s : %zu values for %zu continuous variables, use one value or one per continuous variable ==> simulation interrupted !!\n", setting.first, setting.second, nbContinuousVariable);
 			return false;
 		}
 	}
 
+	size_t c=0; // index among the continuous variables
 	for (size_t i = 0; i < nbVariable; ++i)
 	{
-		if(options.isL1.empty() || !options.isL1[i%options.isL1.size()]) continue;
-		if(DI._types[i]!=DataImage::VariableType::Continuous){
-			if(options.isL1.size()>1)
-				fprintf(reportFile, "-norm : variable %zu is categorical, L1 is ignored for it\n", i);
-			continue;
-		}
-		const unsigned numberOfHarmonics=(options.harmonics.empty() ? 3 : options.harmonics[i%options.harmonics.size()]);
-		const L1WeightType weightType=(options.weightType.empty() ? L1_FOURIER : options.weightType[i%options.weightType.size()]);
+		if(DI._types[i]!=DataImage::VariableType::Continuous) continue;
+		const size_t continuousIndex=c++;
+		if(options.isL1.empty() || !options.isL1[continuousIndex%options.isL1.size()]) continue;
+		const unsigned numberOfHarmonics=(options.harmonics.empty() ? 3 : options.harmonics[continuousIndex%options.harmonics.size()]);
+		const L1WeightType weightType=(options.weightType.empty() ? L1_FOURIER : options.weightType[continuousIndex%options.weightType.size()]);
 		float rangeMin=0.f;
 		float rangeMax=1.f;
-		if(options.range.empty() || options.rangeIsAuto[i%options.range.size()]){
+		if(options.range.empty() || options.rangeIsAuto[continuousIndex%options.range.size()]){
 			// range of the values that can be compared: the TIs and the conditioning data
 			rangeMin=INFINITY;
 			rangeMax=-INFINITY;
@@ -177,13 +188,13 @@ inline bool makeL1Expansions(const L1Options &options, std::vector<DataImage> &T
 				}
 			}
 			if(!std::isfinite(rangeMin) || !std::isfinite(rangeMax)){
-				fprintf(reportFile, "-norm : variable %zu has no finite value to set the L1 range, use -l1r ==> simulation interrupted !!\n", i);
+				fprintf(reportFile, "-cn : variable %zu has no finite value to set the L1 range, use -l1r ==> simulation interrupted !!\n", i);
 				return false;
 			}
 			if(!(rangeMin<rangeMax)) rangeMax=rangeMin+1.f; // constant variable: any range fits
 		}else{
-			rangeMin=options.range[i%options.range.size()].first;
-			rangeMax=options.range[i%options.range.size()].second;
+			rangeMin=options.range[continuousIndex%options.range.size()].first;
+			rangeMax=options.range[continuousIndex%options.range.size()].second;
 		}
 		bool minimaxFailed=false;
 		l1Expansions[i]=makeL1Expansion(numberOfHarmonics, weightType, rangeMin, rangeMax, &minimaxFailed);

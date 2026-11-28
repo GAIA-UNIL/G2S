@@ -286,7 +286,7 @@ int main(int argc, char const *argv[]) {
 	}
 	arg.erase("-th");
 
-	// mismatch of the continuous variables: -norm, with the settings of the L1 cosine expansion
+	// mismatch of the continuous variables: -cn, with the settings of the L1 cosine expansion
 	g2s::L1Options l1Options=g2s::readL1Options(arg, reportFile, run);
 
 	if (arg.count("-f") == 1)
@@ -752,7 +752,7 @@ int main(int argc, char const *argv[]) {
 	std::vector<g2s::OperationMatrix> coefficientMatrix;
 	std::vector<std::vector<std::vector<conversionType> > > conversionTypeVectorConstVector;
 	std::vector<std::vector<std::vector<float> > > conversionCoefVectorConstVector;
-	// L1 variables: the continuous variables requested with -norm 1 get a cosine expansion
+	// L1 variables: the continuous variables requested with -cn 1 get a cosine expansion
 	std::vector<g2s::L1Expansion> l1Expansions;
 	if(!g2s::makeL1Expansions(l1Options, TIs, DI, reportFile, l1Expansions)) return 0;
 

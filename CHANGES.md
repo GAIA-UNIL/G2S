@@ -2,7 +2,7 @@
 
 ## 2026-11-28
 
-- QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per variable, with `-norm 1`. L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.
+- QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per continuous variable, with `-cn 1` (or `-cnorm 1`, the flag already used by AS and DS). L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.
 - The legacy `ds-l` accepts the same L1 settings. When every variable uses L1, `-th` is the mean absolute difference as a fraction of the range and is not squared.
 - `-l1k` has no upper limit; a warning is recorded above 10 harmonics.
 - Command line: a token starting with `-` followed by a digit or a dot is read as a value, not as a flag, for every algorithm (e.g., `-l1r -2.5:4`). No flag name starts with a digit or a dot.

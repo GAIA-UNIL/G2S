@@ -14,7 +14,7 @@ Native Direct Sampling is available as `ds`, `DS`, or `DirectSampling`. It is a 
 
 The old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Those names continue to resolve to the legacy executable and are intentionally separate from native `ds`.
 
-The legacy `ds-l` computes its mismatch with the same cross-correlations as QS and accepts the same L1 settings (`-norm`, `-l1k`, `-l1w`, `-l1r`, see [QuickSampling](QuickSampling.md#l1-mismatch-for-continuous-variables)). When every variable uses L1, `-th` is the mean absolute difference as a fraction of the normalisation range, and is not squared; with L2 or a mix of variables `-th` keeps its former meaning.
+The legacy `ds-l` computes its mismatch with the same cross-correlations as QS and accepts the same L1 settings (`-cn` / `-cnorm` with the values 1 or 2, `-l1k`, `-l1w`, `-l1r`, see [QuickSampling](QuickSampling.md#l1-mismatch-for-continuous-variables)). When every variable uses L1, `-th` is the mean absolute difference as a fraction of the normalisation range, and is not squared; with L2 or a mix of variables `-th` keeps its former meaning.
 
 ## Parameters
 
