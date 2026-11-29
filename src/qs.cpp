@@ -85,6 +85,9 @@ struct QsDistributedSendContext{
 	std::mutex queueMutex;
 	std::condition_variable queueCv;
 	std::deque<std::vector<unsigned char> > queue;
+	// one flag per cell of the padded grid: true if the cell can lie in the halo of a neighbouring job.
+	// Empty means that every simulated cell is published.
+	std::vector<unsigned char> neededByNeighbor;
 	QsDistributedSendContext():
 		progressCompleted(0ULL),
 		progressLastPrintedPercent(-1){}
@@ -310,27 +313,37 @@ static void enqueueDistributedSimulationUpdate(g2s_simulation_update_kind kind,
 		return;
 	}
 
-	std::vector<unsigned char> payload;
-	payload.reserve(1+sizeof(g2s_path_index_t)+sizeof(uint32_t)+sendContext->di->_nbVariable*sizeof(float));
-	payload.push_back(static_cast<unsigned char>(kind));
-	appendRawBytes(payload,globalPathIndex);
-
-	if(kind==g2s_simulation_update_kind::Vector){
-		const uint32_t valueCount=static_cast<uint32_t>(sendContext->di->_nbVariable);
-		appendRawBytes(payload,valueCount);
-		const float* valuePtr=sendContext->di->_data+static_cast<size_t>(localIndex)*sendContext->di->_nbVariable;
-		const unsigned char* rawValues=reinterpret_cast<const unsigned char*>(valuePtr);
-		payload.insert(payload.end(),rawValues,rawValues+sizeof(float)*valueCount);
-	}else{
-		const float value=sendContext->di->_data[localIndex];
-		appendRawBytes(payload,value);
+	// A neighbour only needs the cells that fall in its halo: the others are not sent.
+	bool publish=true;
+	if(!sendContext->neededByNeighbor.empty()){
+		const size_t cell=(kind==g2s_simulation_update_kind::Vector) ?
+			static_cast<size_t>(localIndex) : static_cast<size_t>(localIndex)/sendContext->di->_nbVariable;
+		publish=(cell<sendContext->neededByNeighbor.size()) && sendContext->neededByNeighbor[cell]!=0;
 	}
 
-	{
-		std::lock_guard<std::mutex> queueLock(sendContext->queueMutex);
-		sendContext->queue.push_back(std::move(payload));
+	if(publish){
+		std::vector<unsigned char> payload;
+		payload.reserve(1+sizeof(g2s_path_index_t)+sizeof(uint32_t)+sendContext->di->_nbVariable*sizeof(float));
+		payload.push_back(static_cast<unsigned char>(kind));
+		appendRawBytes(payload,globalPathIndex);
+
+		if(kind==g2s_simulation_update_kind::Vector){
+			const uint32_t valueCount=static_cast<uint32_t>(sendContext->di->_nbVariable);
+			appendRawBytes(payload,valueCount);
+			const float* valuePtr=sendContext->di->_data+static_cast<size_t>(localIndex)*sendContext->di->_nbVariable;
+			const unsigned char* rawValues=reinterpret_cast<const unsigned char*>(valuePtr);
+			payload.insert(payload.end(),rawValues,rawValues+sizeof(float)*valueCount);
+		}else{
+			const float value=sendContext->di->_data[localIndex];
+			appendRawBytes(payload,value);
+		}
+
+		{
+			std::lock_guard<std::mutex> queueLock(sendContext->queueMutex);
+			sendContext->queue.push_back(std::move(payload));
+		}
+		sendContext->queueCv.notify_one();
 	}
-	sendContext->queueCv.notify_one();
 
 	if(sendContext->reportFile!=nullptr && sendContext->progressTotal>0ULL){
 		unsigned long long completed=sendContext->progressCompleted.fetch_add(1ULL,std::memory_order_relaxed)+1ULL;
@@ -1655,6 +1668,37 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		distributedSendContext.posteriorPath=posteriorPath.data();
 		distributedSendContext.posteriorPathSize=posteriorPath.size();
 		distributedSendContext.jobId=uniqueID;
+		if(usePaddedDomain){
+			// The halo of a neighbour reaches spatialPadding cells into this subdomain, from each of its sides.
+			const size_t cellCount=DI.dataSize()/DI._nbVariable;
+			distributedSendContext.neededByNeighbor.assign(cellCount,0);
+			size_t neededCount=0;
+			for (size_t cell = 0; cell < cellCount; ++cell)
+			{
+				const std::vector<unsigned> coord=qs_padding_utils::indexToCoord(static_cast<unsigned>(cell),DI._dims);
+				bool inside=true;
+				bool nearBorder=false;
+				for (size_t dim = 0; dim < coord.size(); ++dim)
+				{
+					const unsigned centerBegin=spatialPadding[dim];
+					const unsigned centerEnd=spatialPadding[dim]+outputDims[dim];
+					if(coord[dim]<centerBegin || coord[dim]>=centerEnd){
+						inside=false;
+						break;
+					}
+					if(spatialPadding[dim]>0 &&
+						(coord[dim]-centerBegin<spatialPadding[dim] || centerEnd-1-coord[dim]<spatialPadding[dim])){
+						nearBorder=true;
+					}
+				}
+				if(inside && nearBorder){
+					distributedSendContext.neededByNeighbor[cell]=1;
+					neededCount++;
+				}
+			}
+			fprintf(reportFile, "distributed mode: %zu of %zu cells are within reach of a neighbor and will be published\n",
+				neededCount, cellCount);
+		}
 	}
 #endif
 
