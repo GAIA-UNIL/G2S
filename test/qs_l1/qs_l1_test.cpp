@@ -239,7 +239,7 @@ int main(){
 				minimum=std::min(minimum,value);
 			}
 			CHECK(minimum>-1e-6,"negative expansion for K=%u type %d: %g",K,type,minimum);
-			if(type==0) CHECK(statistics.maxAbove<1e-6,"fourier weights are not a lower bound for K=%u: %g",K,statistics.maxAbove);
+			CHECK(statistics.maxAbove<1e-6,"%s weights are not a lower bound for K=%u: %g",type ? "minimax" : "fourier",K,statistics.maxAbove);
 			if(K<=3 || K==12) printf("  K=%2u %-7s max error %.5f  rms %.5f  lower bound %s\n",K,type ? "minimax" : "fourier",statistics.maxError,statistics.rms(),statistics.maxAbove<1e-6 ? "yes" : "no");
 		}
 	}

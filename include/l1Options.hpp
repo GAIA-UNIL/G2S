@@ -51,7 +51,7 @@ inline void printL1Help(){
 	printf ("Mismatch of continuous variables (one value for all of them, or one per continuous variable):\n");
 	printf ("  -cn, -cnorm <1|2 ...>  2: squared difference, L2 (default); 1: absolute difference, L1, as a cosine expansion\n");
 	printf ("  -l1k <K ...>         number of harmonics of the L1 expansion (default 3); cost: 2K FFTs per node instead of 2\n");
-	printf ("  -l1w <fourier|minimax ...>  weights of the harmonics: fourier (default, lower bound of L1) or minimax (smallest maximum error)\n");
+	printf ("  -l1w <fourier|minimax ...>  weights of the harmonics: minimax (default, fitted to L1) or fourier (series coefficients); both are lower bounds of L1, exact for identical values\n");
 	printf ("  -l1r <min:max|auto ...>     range normalised to [0,1] (default auto: TI and conditioning data); values outside are clamped\n");
 }
 
@@ -170,7 +170,7 @@ inline bool makeL1Expansions(const L1Options &options, std::vector<DataImage> &T
 		const size_t continuousIndex=c++;
 		if(options.isL1.empty() || !options.isL1[continuousIndex%options.isL1.size()]) continue;
 		const unsigned numberOfHarmonics=(options.harmonics.empty() ? 3 : options.harmonics[continuousIndex%options.harmonics.size()]);
-		const L1WeightType weightType=(options.weightType.empty() ? L1_FOURIER : options.weightType[continuousIndex%options.weightType.size()]);
+		const L1WeightType weightType=(options.weightType.empty() ? L1_MINIMAX : options.weightType[continuousIndex%options.weightType.size()]);
 		float rangeMin=0.f;
 		float rangeMax=1.f;
 		if(options.range.empty() || options.rangeIsAuto[continuousIndex%options.range.size()]){

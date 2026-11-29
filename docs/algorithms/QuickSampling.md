@@ -55,7 +55,7 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `--forceSimulation` | Restimulate a value even if already existing. | |
 | `-cn` / `-cnorm` | Mismatch used for continuous variables, with the same flag as AS and DS: 2 &rarr; squared difference, L2 (default); 1 &rarr; absolute difference, L1, computed as a truncated cosine expansion (see [L1 mismatch](#l1-mismatch-for-continuous-variables)). One value for all continuous variables or one value per continuous variable (e.g., <code>'-cn',2,1</code>). QS accepts only 1 and 2. | |
 | `-l1k` | Number of harmonics K &ge; 1 of the L1 expansion, default 3. See [L1 mismatch](#l1-mismatch-for-continuous-variables) for the accuracy and the cost. One value or one per continuous variable. | |
-| `-l1w` | Weights of the harmonics of the L1 expansion: `fourier` (default) or `minimax`. One value or one per continuous variable. | |
+| `-l1w` | Weights of the harmonics of the L1 expansion: `minimax` (default) or `fourier`. One value or one per continuous variable. | |
 | `-l1r` | Range `min:max` that the L1 expansion maps to [0, 1], or `auto` (default). One value or one per continuous variable. | |
 
 ### L1 mismatch for continuous variables
@@ -68,7 +68,7 @@ By default QS compares continuous values with the squared difference (L2). With 
 | ---- | ------ | ------- | ------ |
 | `-cn` / `-cnorm` | `1` or `2` | `2` | Selects L1 or L2. Same flag as AS and DS, but QS accepts only 1 and 2. |
 | `-l1k` | integer K &ge; 1 | `3` | Number of harmonics: accuracy against cost, see the table below. No upper limit; a warning is recorded above 10. |
-| `-l1w` | `fourier`, `minimax` | `fourier` | Weights of the harmonics. `fourier` never exceeds the true L1 and is exact for identical values; `minimax` has the smallest maximum error. |
+| `-l1w` | `minimax`, `fourier` | `minimax` | Weights of the harmonics. Both never exceed the true L1 and are exact for identical values. `minimax` is fitted to L1 and selects candidates closer to those of the exact L1; `fourier` uses the series coefficients and needs no fit. |
 | `-l1r` | `auto`, `min:max` | `auto` | Range mapped to [0, 1]. `auto` takes the minimum and maximum over the training images and the conditioning data. Both bounds can be negative (`-2.5:4`). |
 
 Each flag takes one value for all continuous variables, or one value per continuous variable in the order of `-dt`. Categorical variables are skipped and take no value: with `-dt 1,0,0`, `'-cn',2,1` sets L2 for the second variable and L1 for the third.
@@ -88,17 +88,17 @@ The truncation is an approximation of L1. The errors below are for one pair of v
 | K | `fourier` max error | `fourier` RMS error | `minimax` max error | `minimax` RMS error | FFT channels | Simulation time vs L2 |
 | -: | -: | -: | -: | -: | -: | -: |
 | L2 | exact | exact | exact | exact | 2 | &times;1 |
-| 1 | 0.189 | 0.101 | 0.061 | 0.042 | 2 | &times;1.1 |
-| 2 | 0.099 | 0.052 | 0.027 | 0.019 | 4 | &times;1.6 |
-| 3 (default) | 0.067 | 0.034 | 0.017 | 0.012 | 6 | &times;2 |
-| 5 | 0.040 | 0.021 | 0.010 | 0.007 | 10 | &times;3.2 |
-| 10 | 0.020 | 0.010 | 0.005 | 0.003 | 20 | &times;5.7 |
+| 1 | 0.189 | 0.101 | 0.121 | 0.074 | 2 | &times;1.0 |
+| 2 | 0.099 | 0.052 | 0.055 | 0.033 | 4 | &times;1.5 |
+| 3 (default) | 0.067 | 0.034 | 0.035 | 0.021 | 6 | &times;2.0 |
+| 5 | 0.040 | 0.021 | 0.020 | 0.012 | 10 | &times;3.0 |
+| 10 | 0.020 | 0.010 | 0.009 | 0.006 | 20 | &times;5.3 |
 
 - The maximum error is over all differences in [&minus;1, 1], the RMS error is for differences uniformly spread over that interval.
 - FFT channels is the number of forward FFTs per simulated node, and also the number of transformed copies of each training image kept in memory. The time does not grow as fast as the channel count because the inverse FFT and the candidate selection are shared.
 - The times were measured on one configuration (stone training image 200&times;200, simulation 500&times;500, `-k 1.2 -n 50`, 6 threads, Apple M1 Pro). Expect the ratios to vary with the image sizes and the hardware.
 - With `fourier` weights the maximum error is only reached for values at opposite ends of the range. Near zero the truncated expansion is quadratic: it behaves like L2 for differences smaller than about 1/(4K) of the range, and like L1 beyond.
-- With `minimax` weights the error is spread over all differences, including identical values, so two identical patterns no longer have a mismatch of exactly zero.
+- The `minimax` weights are those with the smallest maximum error when the constant of the expansion is 1/2; the constant is then lowered so that identical values have a mismatch of exactly zero, which doubles that maximum error (the values of the table) without changing the ranking of the candidates on a complete training image.
 
 #### Consequences to keep in mind
 
@@ -107,7 +107,7 @@ The truncation is an approximation of L1. The errors below are for one pair of v
 - **Range.** With `auto`, nothing lies outside the range, because simulated values are copies of training values. With an explicit range, values outside it are clamped for the comparison only (the simulated values are not modified). Keep the range as tight as the data: a range much wider than the data wastes harmonics, since the errors of the table are fractions of the range.
 - **Same mismatch across runs.** With `auto`, each run computes the range from its own inputs. When several runs must share exactly the same mismatch (e.g., distributed QS), set the range explicitly.
 - **Memory.** Each L1 variable keeps 2K transformed copies of each training image instead of 2.
-- **Log.** The settings used are written to the job log for each L1 variable (`variable 0 : L1 mismatch, 3 harmonic(s), fourier weights, range [0, 255]`).
+- **Log.** The settings used are written to the job log for each L1 variable (`variable 0 : L1 mismatch, 3 harmonic(s), minimax weights, range [0, 255]`).
 
 #### Related changes
 

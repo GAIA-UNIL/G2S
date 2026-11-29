@@ -31,8 +31,11 @@
 //    i.e. |d| ~ sum_{m<K} a_m (1 - cos((2m+1) pi d)). Every dropped term is >= 0, so the truncation
 //    is a lower bound of |d|, is never negative and is exact at d=0. Its largest error is at |d|=1.
 //    (With the constant 1/2 the truncation is NOT a lower bound: it overestimates |d| for |d|<1/2.)
-//  - minimax: the weights with the smallest maximum error over d in [-1,1], constant 1/2.
-//    No bound property, but still never negative.
+//  - minimax (default): the weights with the smallest maximum error E over d in [-1,1] when the
+//    constant is 1/2 (Remez fit). The constant actually used is sum_{m<K} a_m = 1/2 - E, which only
+//    shifts the mismatch by E: it is then exact at d=0, never negative, a lower bound of |d|, and
+//    its largest error is 2E, about half that of the Fourier weights. The shape, hence the ranking
+//    of the candidates on a complete training image, is that of the minimax fit.
 // The constant is the same for every candidate, so it only changes the ranking when training-image
 // values are missing (the number of compared values then differs between candidates).
 
@@ -88,7 +91,8 @@ inline double l1ExpansionValue(const std::vector<double> &weights, double d, dou
 
 // Weights minimising max |  |d| - (1/2 - sum_m a_m cos((2m+1) pi d))  | over d in [-1,1].
 // Both sides are even in d and odd around d=1/2, so the fit is done on [0,1/2), where the K cosines
-// form a Chebyshev system, with a Remez exchange on a dense grid. The constant stays 1/2.
+// form a Chebyshev system, with a Remez exchange on a dense grid. The fit uses the constant 1/2;
+// makeL1Expansion then lowers it by the largest error so that the expansion is zero at d=0.
 // Returns false (and leaves weights untouched) if the exchange did not converge.
 inline bool l1MinimaxWeights(unsigned numberOfHarmonics, std::vector<double> &weights, double* maxError=nullptr){
 	const double pi=3.14159265358979323846;
@@ -208,12 +212,12 @@ inline L1Expansion makeL1Expansion(unsigned numberOfHarmonics, L1WeightType weig
 	std::vector<double> weights;
 	bool isMinimax=(weightType==L1_MINIMAX) && l1MinimaxWeights(numberOfHarmonics,weights);
 	if(minimaxFailed) *minimaxFailed=(weightType==L1_MINIMAX) && !isMinimax;
-	double constant=0.5;
 	if(!isMinimax){
 		weights=l1FourierWeights(numberOfHarmonics);
-		constant=0.;
-		for (size_t m = 0; m < weights.size(); ++m) constant+=weights[m];
 	}
+	// constant = sum of the weights for both sets: identical values then have a mismatch of exactly zero.
+	double constant=0.;
+	for (size_t m = 0; m < weights.size(); ++m) constant+=weights[m];
 	expansion.constant=float(constant);
 	expansion.weights.assign(weights.begin(),weights.end());
 	return expansion;
