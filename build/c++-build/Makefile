@@ -8,7 +8,6 @@ endif
 doseSupportCPP17:= $(shell echo "int main(){}" | $(CXX) -xc++ - -o /dev/null -std=c++17 2>/dev/null && echo 1 || echo 0)
 ifeq ($(doseSupportCPP17),1)
 	export CFLAGS += -std=c++17
-	export NVFLAGS += -std=c++17
 endif
 doseNeedFS_Lib:= $(shell echo "int main(){}" | $(CXX) -xc++ - -o /dev/null -lstdc++fs 2>/dev/null && echo 1 || echo 0)
 ifeq ($(doseNeedFS_Lib),1)
@@ -47,13 +46,7 @@ export DISTRIBUTED_TOOLS=qs_prepare.sh qs_decentralized.py qs_decentralized_slur
 
 all: g2s_server echo qs as nds ds ds-l snesim libg2s.a errorTest test auto_qs covEval tb fftma kriging sgs algoNames distributed-tools $(WITH_CUDA)
 
-depend: .depend Makefile
-
-.depend: $(subst $(SRCS)/pyDev.cpp,,$(subst $(SRCS)/g2sRExtension.cpp,,$(subst $(SRCS)/g2smodule.cpp,,$(subst $(SRCS)/g2s.cpp,,$(wildcard $(SRCS)/*.cpp)))))
-	rm -f ./.depend
-	$(CXX) $(CFLAGS) $(CXXFLAGS) $(INC) $(LIBINC) -MM $^ > ./.depend;
-
-include .depend
+include ../native-dependencies.mk
 
 %.o: $(SRCS)/%.cu 
 	$(NVCC) -ccbin=$(CXX) -c -o $@ $< $(NVFLAGS) $(foreach option, $(CFLAGS) $(CXXFLAGS), --compiler-options $(option))  $(INC) $(LIBINC)
@@ -67,8 +60,8 @@ g2s_server: server.o dataManagement.o jobManager.o jobTasking.o status.o
 echo: echo.o DataImage.o
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS)
 
-g2s_cuda.so: NvidiaGPUAcceleratorDevice.o geostatCuda.o
-	$(NVCC) -ccbin=$(CXX) -shared -o $@ $^ $(NVLIB) 
+g2s_cuda.so: $(CUDA_OBJECTS)
+	$(NVCC) -ccbin=$(CXX) -shared -o $@ $^ $(NVLIB) $(CUDA_HOST_FLAGS)
 
 qs: qs.o qsCore.o DataImage.o sharedMemoryManager.o CPUThreadDevice.o OpenCLGPUDevice.o $(ExtraDevice)
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS) $(LDFLAGS_NO_SERVER_ONLY) $(QS_DISTRIBUTED_LIBS) $(OPENCL_LIB)
@@ -195,4 +188,4 @@ clean:
 	rm -rf g2s_server echo test qs as nds ds ds-l errorTest auto_qs snesim covEval tb fftma spectral kriging sgs pyDev pyDevBuildConfig.h
 	rm -rf $(DISTRIBUTED_TOOLS)
 	rm -rf algosName.config
-	rm -rf .depend
+	rm -rf .depend .gpu-config

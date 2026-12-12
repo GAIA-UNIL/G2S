@@ -1,14 +1,12 @@
-# Tests of the GPU back ends (include/geostat/gpu), OpenCL only (the CUDA back
-# end needs an Nvidia GPU and is not exercised here).
-#   make            build and run; prints "skipped: no OpenCL device" and succeeds
-#                   when the build has no OpenCL or the machine no GPU
+# Tests of the GPU back ends (include/geostat/gpu).
+#   make            check CPU fallback, then OpenCL when available
+#   make cuda       require the CUDA plugin and device 0
 #   make timings    also the device / CPU timings of the benchmark cases
 # Needs OpenCL and clFFT as the executables do: build/Makefile's detection
 # (`make clfft` in build/ builds clFFT locally). Executables are taken from
 # build/c++-build (override with BIN=...).
 REPO_ROOT := $(abspath ../..)
 CXX ?= c++
-OUT := $(CURDIR)/out/gpu_test
 BIN ?= $(REPO_ROOT)/build/c++-build
 BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
 EXTRA_INC := $(if $(BREW_PREFIX),-I$(BREW_PREFIX)/include)
@@ -25,7 +23,7 @@ endif
 # OpenCL and clFFT, detected as build/Makefile does
 CLFFT_PREFIX := $(REPO_ROOT)/build/clfft/install
 ifeq ($(UNAME_S),Darwin)
-	OPENCL_LIB := -framework OpenCL -lclFFT
+	OPENCL_LIB := -lclFFT -framework OpenCL
 else
 	OPENCL_LIB := -lclFFT -lOpenCL
 endif
@@ -39,15 +37,19 @@ ifeq ($(HAS_OPENCL),1)
 else
 	OPENCL_LIB :=
 endif
+OUT := $(CURDIR)/out/gpu_test$(if $(OPENCL_FLAGS),,_cpu)
 
 SOURCES := gpu_test.cpp $(REPO_ROOT)/src/DataImage.cpp $(REPO_ROOT)/src/geostatOpenCL.cpp $(REPO_ROOT)/src/geostatGpu.cpp
 
-.PHONY: all test timings clean
+.PHONY: all test cuda timings clean
 
 all: test
 
 test: $(OUT)
 	cd $(CURDIR)/out && $(OUT) $(BIN)
+
+cuda: $(OUT)
+	cd $(CURDIR)/out && $(OUT) $(BIN) cuda
 
 timings: $(OUT)
 	cd $(CURDIR)/out && $(OUT) $(BIN) timings

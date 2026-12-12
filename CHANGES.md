@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- CUDA builds include native code for all major GPU architectures when the compiler supports it. This fixed a driver error loading PTX on the H200 NVL and RTX PRO 6000 Blackwell Server Edition with CUDA 13.4. Set `G2S_CUDA_ARCH` to override the target.
+- Native builds now track changes to GPU support and shared kernels. The CUDA plugin links its QS host dependencies so Gaussian executables can load it independently.
+- Added CPU fallback checks to C++ CI and an explicit CUDA test target. The GPU comparisons now reject non-finite results and report the largest error including outliers.
+
 ## 2026-11-11
 
 - The MATLAB interface is now built on the C++ MEX / MATLAB Data API (`src_interfaces/matlab_interface_modern.cpp`, R2018a+), ported onto the 1.0 interface template (result struct, `-legacy_output`, `-returnMeta`, job-grid JSON, browser transport). The C API interface (`matlab_interface.cpp`) remains available with `G2S_MATLAB_LEGACY_API=1`.

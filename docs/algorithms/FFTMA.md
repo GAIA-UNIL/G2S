@@ -94,7 +94,7 @@ On an Apple M1 Pro (integrated GPU through OpenCL), clFFT is not faster than FFT
 
 (Three runs on 21 November 2026 with a 1-minute load average between 4 and 26; the very first device run took 1.3 s and 3.9 s, while clFFT compiled its kernels.) With `-W_GPU` alone, the run stays on the CPU; opening the device to find that out costs about 0.05–0.07 s.
 
-The CUDA back end has been written but **has not been compiled or run**: if you have an Nvidia GPU and try it, please report problems (or results) on the [issue tracker](https://github.com/GAIA-UNIL/G2S/issues). Without a device or without GPU support in the build, `fftma` and `spectral` run on the CPU and say so in the log.
+The CUDA back end was tested with CUDA 13.4 on the NVIDIA H200 NVL and RTX PRO 6000 Blackwell Server Edition. After building with CUDA, run `make -C test/geostat_gpu cuda` from the repository root to compare device 0 with the CPU reference. Please report results on the [issue tracker](https://github.com/GAIA-UNIL/G2S/issues). Without a device or without GPU support in the build, `fftma` and `spectral` run on the CPU and say so in the log.
 
 ## Reproducibility
 

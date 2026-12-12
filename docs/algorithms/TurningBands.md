@@ -93,7 +93,7 @@ Measured on an Apple M1 Pro (integrated GPU through OpenCL, against 8 CPU thread
 
 So on this machine the GPU is roughly at par with the CPU: worth it only for large jobs with the spectral line processes (`exponential`, `gaussian`, `matern`, `stable`).
 
-The CUDA back end (`-W_CUDA`, `g2s_cuda.so`, see the [installation page]({{ site.baseurl }}/installation/server.html)) has been written but **has not been compiled or run**: if you have an Nvidia GPU and try it, please report problems (or results) on the [issue tracker](https://github.com/GAIA-UNIL/G2S/issues). Without a device, without OpenCL in the build, or if the device fails, `tb` runs on the CPU and says so in the log.
+The CUDA back end (`-W_CUDA`, `g2s_cuda.so`, see the [installation page]({{ site.baseurl }}/installation/server.html)) was tested with CUDA 13.4 on the NVIDIA H200 NVL and RTX PRO 6000 Blackwell Server Edition. After building with CUDA, run `make -C test/geostat_gpu cuda` from the repository root to compare device 0 with the CPU reference. Please report results on the [issue tracker](https://github.com/GAIA-UNIL/G2S/issues). Without a device, without OpenCL in the build, or if the device fails, `tb` runs on the CPU and says so in the log.
 
 ## Reproducibility
 

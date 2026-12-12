@@ -113,6 +113,9 @@ example/.venv/
 
 *.depend
 .depend
+.depend.tmp
+.gpu-config
+.gpu-config.*
 compile_commands.json
 build/PyDevAlgo/__pycache__/
 build/algosName.config

@@ -43,14 +43,14 @@ endif
 export UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Linux)
 	OS =linux
-	OPENCL_LIB+= -lOpenCL -lclFFT
+	OPENCL_LIB+= -lclFFT -lOpenCL
 	ifeq ($(INSTALL_DIR),)
 		export INSTALL_DIR=/usr/local
 	endif
 endif
 ifeq ($(UNAME_S),Darwin)
 	OS =mac
-	OPENCL_LIB+= -framework OpenCL -lclFFT
+	OPENCL_LIB+= -lclFFT -framework OpenCL
 	ifeq ($(INSTALL_DIR),)
 		export INSTALL_DIR=/opt/local
 		
@@ -66,7 +66,7 @@ MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 # (macOS, recent Linux distributions).
 CLFFT_PREFIX := $(MAKEFILE_DIR)clfft/install
 ifneq ($(wildcard $(CLFFT_PREFIX)/lib/libclFFT.a),)
-	OPENCL_LIB := -L$(CLFFT_PREFIX)/lib -lclFFT $(OPENCL_LIB)
+	OPENCL_LIB := -L$(CLFFT_PREFIX)/lib $(OPENCL_LIB)
 	export INC := -I$(CLFFT_PREFIX)/include $(INC)
 endif
 
@@ -115,14 +115,19 @@ ifeq ($(dosentSupportOMP),1)
 	export LDFLAGS += -fopenmp
 endif
 
-dosentSupportCUDA:= $(shell command -v nvcc >/dev/null 2>&1; echo $$? )
-ifeq ($(dosentSupportCUDA),0)
-	#export ExtraDevice+= NvidiaGPUAcceleratorDevice.o
+NVCC_PATH := $(shell command -v "$(NVCC)" 2>/dev/null)
+ifneq ($(NVCC_PATH),)
+	# Include machine code for each major GPU generation. With nvcc's default
+	# target, newer GPUs can require PTX JIT support newer than the driver.
+	ifeq ($(filter -arch% --gpu-architecture% -gencode% --generate-code% -code% --gpu-code%,$(NVFLAGS)),)
+		G2S_CUDA_ARCH ?= $(shell "$(NVCC)" --help 2>/dev/null | grep -q 'all-major' && echo all-major)
+		export NVFLAGS := $(NVFLAGS) $(if $(G2S_CUDA_ARCH),-arch=$(G2S_CUDA_ARCH))
+	endif
 	export CFLAGS+= -DWITH_CUDA
 	export WITH_CUDA+=g2s_cuda.so
 	export LDFLAGS_NO_SERVER_ONLY+=-Wl,--export-dynamic -Wl,-rpath,/usr/local/cuda/targets/x86_64-linux/lib/
-	export NVLIB +=-L$(dir $(shell sh -c "which ${NVCC}"))/../targets/x86_64-linux/lib/ -lcudart -lcufft -lcublas -Xlinker -rpath,/usr/local/cuda/targets/x86_64-linux/lib/
-	export LIBINC+=-I$(dir $(shell sh -c "which ${NVCC}"))/../targets/x86_64-linux/include/
+	export NVLIB +=-L$(dir $(NVCC_PATH))../targets/x86_64-linux/lib/ -lcudart -lcufft -lcublas -Xlinker -rpath,/usr/local/cuda/targets/x86_64-linux/lib/
+	export LIBINC+=-I$(dir $(NVCC_PATH))../targets/x86_64-linux/include/
 endif
 
 

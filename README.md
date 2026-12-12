@@ -51,6 +51,10 @@ Because this format uses native in-memory sizes and encodings, compatibility acr
 
 ## Build note
 
+After `make -C build c++`, run `make -C test/geostat_gpu` to check that turning bands produces the same field on the CPU when a requested device is unavailable. The suite also compares GPU results with the CPU reference when OpenCL and clFFT are available. For a local clFFT build, run `make -C build clfft` followed by `make -C build c++`. Changes to the detected GPU back ends or shared kernels trigger an incremental rebuild.
+
+On an Nvidia machine, `make -C test/geostat_gpu cuda` compares CUDA device 0 with the CPU reference. The suite passed on the H200 NVL and RTX PRO 6000 Blackwell Server Edition with CUDA 13.4. It fails if the plugin cannot load or the GPU is unavailable. See the [server installation guide](docs/installation/server.md) for dependencies.
+
 `make` in `build/Makefile` checks whether `include/zmq.hpp` exists. If missing, it auto-downloads `zmq.hpp` from `cppzmq` using `curl` (preferred), then `wget`, then `python`.
 
 For Python wheels, `zmq.h` must also be available. The packaging Makefile fetches the header from the same pinned libzmq 4.3.5 release used by the Windows build; `setup.py` additionally checks pyzmq and system include paths for source builds outside that helper.

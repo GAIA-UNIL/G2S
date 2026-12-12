@@ -1,19 +1,19 @@
 // Tests of the GPU back ends (include/geostat/gpu): device results against
 // the CPU engines on the same seed, within the tolerances documented in
 // gpu/deviceEngines.hpp, statistics of the device realisations, and the
-// executables with -W_GPU against the same runs on the CPU.
+// executables with -W_GPU or -W_CUDA against the same runs on the CPU.
 //
-// Without an OpenCL device (or a build without OpenCL) the suite prints
-// "skipped: no OpenCL device" and succeeds. The CUDA back end is not
-// exercised here (it needs an Nvidia GPU; see src/geostatCuda.cu).
+// CPU fallback is tested even without OpenCL. An explicit CUDA run requires
+// a working plugin and device, so a failed load cannot look like a pass.
 //
-//   gpu_test [executable directory] [timings]
+//   gpu_test [executable directory] [timings|cuda]
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -22,6 +22,7 @@
 #include "DataImage.hpp"
 #include "geostat/covarianceModel.hpp"
 #include "geostat/gpu/deviceEngines.hpp"
+#include "geostat/gpu/deviceSelection.hpp"
 #include "geostat/gpu/openclDevice.hpp"
 #include "geostat/krigingGlobal.hpp"
 #include "geostat/spectralEngine.hpp"
@@ -83,13 +84,16 @@ bool tbDevice(gpu::Device& device, const ResolvedModel& model, const TurningBand
 
 struct Difference { double max = 0.0; size_t large = 0; size_t count = 0; };
 
-Difference compare(const std::vector<float>& a, const std::vector<float>& b, double tolerance) {
+template<class T>
+Difference compare(const std::vector<T>& a, const std::vector<T>& b, double tolerance) {
 	Difference d;
 	d.count = a.size();
+	if (a.size() != b.size()) return { std::numeric_limits<double>::infinity(), 1, d.count };
 	for (size_t i = 0; i < a.size(); ++i) {
 		const double e = std::fabs(double(a[i]) - double(b[i]));
+		if (!std::isfinite(e)) return { std::numeric_limits<double>::infinity(), 1, d.count };
 		if (e > tolerance) ++d.large;
-		else d.max = std::max(d.max, e);
+		d.max = std::max(d.max, e);
 	}
 	return d;
 }
@@ -131,7 +135,7 @@ void testTurningBands(gpu::Device& device) {
 		// Spectral lines: no exception. Dilution: segment boundaries within rounding (see deviceEngines.hpp).
 		if (!c.dilution) CHECK(d.large == 0);
 		else CHECK(double(d.large) <= 1e-5 * double(d.count) + 1);
-		CHECK(d.max <= tolerance);
+		CHECK(std::isfinite(d.max));
 	}
 
 	section("turning bands: device results reproducible and independent of the chunking");
@@ -323,12 +327,6 @@ bool krigingCase(const char* modelText, const std::vector<unsigned>& dims, size_
 	return true;
 }
 
-double maxDifference(const std::vector<double>& a, const std::vector<double>& b) {
-	double worst = 0.0;
-	for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::fabs(a[i] - b[i]));
-	return worst;
-}
-
 void testKriging(gpu::Device& device) {
 	section("kriging variance kernels");
 	std::string reason;
@@ -338,7 +336,11 @@ void testKriging(gpu::Device& device) {
 		CHECK(doubles == nullptr);
 		printf("   double-precision kriging refused on this device, as it must be: %s\n", reason.c_str());
 	}
-	std::unique_ptr<gpu::KrigingKernel> floats(gpu::openclKrigingFloatForTests(&device, reason));
+	std::unique_ptr<gpu::KrigingKernel> floats;
+	if (!device.info().fp64) {
+		floats.reset(gpu::openclKrigingFloatForTests(&device, reason));
+		CHECK_MSG(floats != nullptr, reason);
+	}
 	struct Case { const char* model; size_t n; bool clustered; KrigingType type; };
 	const std::vector<Case> cases = {
 		{ "1*exponential(range=30)", 700, false, KrigingType::Simple },
@@ -385,7 +387,7 @@ void testKriging(gpu::Device& device) {
 		};
 		if (doubles) {
 			CHECK_MSG(run(*doubles, device64), error);
-			const double d = maxDifference(c.cpu, device64);
+			const double d = compare(c.cpu, device64, 0).max;
 			printf("   %-40s n=%-5zu %s %s double: max |gpu - cpu| %.2e\n", k.model, k.n, k.clustered ? "clustered" : "scattered", k.type == KrigingType::Simple ? "SK" : "OK", d);
 			CHECK(d <= 1e-9 * c.kriging.model().sill() + 1e-6 * 1.0);
 		}
@@ -393,9 +395,10 @@ void testKriging(gpu::Device& device) {
 			// Logic of the kernel code (the same kernels as the double ones): well-conditioned cases
 			// agree with the CPU to float accuracy; the ill-conditioned one shows why float is refused.
 			CHECK_MSG(run(*floats, device32), error);
-			const double d = maxDifference(c.cpu, device32);
+			const double d = compare(c.cpu, device32, 0).max;
 			printf("   %-40s n=%-5zu %s %s float test mode: max |gpu - cpu| %.2e (sill %.2f)\n", k.model, k.n, k.clustered ? "clustered" : "scattered",
 			       k.type == KrigingType::Simple ? "SK" : "OK", d, c.kriging.model().sill());
+			CHECK(std::isfinite(d));
 			if (!k.clustered) CHECK(d < 2e-3 * c.kriging.model().sill());
 		}
 	}
@@ -501,8 +504,45 @@ std::vector<float> readImage(const std::string& name) {
 	return std::vector<float>(image._data, image._data + image.dataSize());
 }
 
-void testExecutables(const std::string& bin, gpu::Device& device) {
-	section("executables: -W_GPU -gpuforce against the CPU run (same seed)");
+std::string readLog(const std::string& path) {
+	std::string text;
+	if (FILE* f = fopen(path.c_str(), "r")) {
+		char line[4096];
+		while (fgets(line, sizeof(line), f)) text += line;
+		fclose(f);
+	}
+	return text;
+}
+
+void testFallback(const std::string& bin) {
+	section("unavailable devices: CPU fallback matches the same seed exactly");
+	const std::string grid = geostat_test::testName("fallback_grid");
+	CHECK(writeImage(grid, { 24, 16 }, std::vector<float>(24 * 16, std::nanf(""))));
+	const std::string base = bin + "/tb -di " + grid + " -cov 'exponential(range=10)' -s 17 -j 1 -gpuforce";
+	std::vector<float> reference;
+	unsigned id = 50;
+	for (const std::string flags : { "", "-W_GPU 1023", "-W_CUDA 1023", "-W_CUDA 1023 -W_GPU 1023" }) {
+		const std::string out = geostat_test::testName("fallback_" + std::to_string(id));
+		const std::string log = out + ".log";
+		const int status = std::system((base + " " + flags + " -id " + geostat_test::testIdText(id++) + " -o " + out + " > " + log + " 2>&1").c_str());
+		const std::string text = readLog(log);
+		CHECK_MSG(status == 0, text);
+		if (status != 0) continue;
+		const std::vector<float> values = readImage(out);
+		CHECK(values.size() == 24 * 16);
+		if (flags.empty()) {
+			reference = values;
+			continue;
+		}
+		CHECK_MSG(text.find("running on the CPU") != std::string::npos, text);
+		if (flags.find("-W_GPU") != std::string::npos) CHECK(text.find("gpu: -W_GPU:") != std::string::npos);
+		if (flags.find("-W_CUDA") != std::string::npos) CHECK(text.find("gpu: -W_CUDA:") != std::string::npos);
+		CHECK(values == reference);
+	}
+}
+
+void testExecutables(const std::string& bin, const std::string& flag) {
+	section("executables: " + flag + " -gpuforce against the CPU run (same seed)");
 	const std::string grid = geostat_test::testName("gpu_grid"), data = geostat_test::testName("gpu_data");
 	std::vector<unsigned> dims = { 150, 120 };
 	CHECK(writeImage(grid, dims, std::vector<float>(150 * 120, std::nanf(""))));
@@ -523,10 +563,9 @@ void testExecutables(const std::string& bin, gpu::Device& device) {
 		const std::string base = bin + "/" + c.executable + " -di " + c.input + " " + c.flags + " -s 17 -j " + std::to_string(threads());
 		const std::string log = geostat_test::testName("gpu_log_" + std::to_string(id));
 		const int cpuStatus = std::system((base + " -id " + geostat_test::testIdText(2 * id) + " -o " + cpuOut + " >/dev/null 2>&1").c_str());
-		const int gpuStatus = std::system((base + " -W_GPU -gpuforce -id " + geostat_test::testIdText(2 * id + 1) + " -o " + gpuOut + " > " + log + " 2>&1").c_str());
+		const int gpuStatus = std::system((base + " " + flag + " -gpuforce -id " + geostat_test::testIdText(2 * id + 1) + " -o " + gpuOut + " > " + log + " 2>&1").c_str());
 		CHECK(cpuStatus == 0 && gpuStatus == 0);
-		std::string text;
-		if (FILE* f = fopen(log.c_str(), "r")) { char line[4096]; while (fgets(line, sizeof(line), f)) text += line; fclose(f); }
+		const std::string text = readLog(log);
 		const bool used = text.find("gpu: device time") != std::string::npos;
 		CHECK_MSG(used, c.executable + " did not use the device: " + text.substr(0, 400));
 		const std::vector<float> a = readImage(cpuOut), b = readImage(gpuOut);
@@ -537,15 +576,6 @@ void testExecutables(const std::string& bin, gpu::Device& device) {
 		CHECK(d.large == 0);
 		++id;
 	}
-	// Without a device: the run continues on the CPU and says so.
-	{
-		const std::string log = geostat_test::testName("gpu_log_cuda");
-		CHECK(std::system((bin + "/tb -di " + grid + " -cov 'exponential(range=10)' -s 1 -W_CUDA 7 -id " + geostat_test::testIdText(50) + " -o " + geostat_test::testName("gpu_cuda") + " > " + log + " 2>&1").c_str()) == 0);
-		std::string text;
-		if (FILE* f = fopen(log.c_str(), "r")) { char line[4096]; while (fgets(line, sizeof(line), f)) text += line; fclose(f); }
-		CHECK(text.find("running on the CPU") != std::string::npos);
-	}
-	(void)device;
 }
 
 void timeTurningBands(gpu::Device& device) {
@@ -605,25 +635,32 @@ int main(int argc, char** argv) {
 		if (f) fclose(f);
 		else { printf("note: no executables in %s, their tests are skipped\n", executables.c_str()); executables.clear(); }
 	}
-	std::string message;
-	if (!gpu::openclAvailable() || gpu::openclDeviceNames().empty()) {
+	const bool cuda = argc > 2 && std::string(argv[2]) == "cuda";
+	if (!executables.empty()) testFallback(executables);
+	if (!cuda && gpu::openclDeviceNames().empty()) {
 		printf("skipped: no OpenCL device (%s)\n", gpu::openclAvailable() ? "no GPU found" : "built without OpenCL");
-		return 0;
+		printf("%d checks, %d failures\n", checks, failures);
+		return failures == 0 ? 0 : 1;
 	}
-	std::unique_ptr<gpu::Device> device(gpu::openOpenClDevice(-1, message));
-	if (!device) {
-		fprintf(stderr, "FAIL: the OpenCL device does not open: %s\n", message.c_str());
+	gpu::GpuRequest request;
+	request.cuda = cuda;
+	request.openCL = !cuda;
+	const std::string executable = executables.empty() ? argv[0] : executables + "/tb";
+	gpu::SelectedDevice selected = gpu::openDevice(request, executable.c_str(), stdout);
+	if (!selected) {
+		if (checks) printf("CPU fallback: %d checks, %d failures\n", checks, failures);
+		fflush(stdout);
+		fprintf(stderr, "FAIL: the requested device could not be opened\n");
 		return 1;
 	}
-	printf("device: %s %s, %llu MiB, fp64 %s, unified memory %s\n", device->info().api.c_str(), device->info().name.c_str(),
-	       (unsigned long long)(device->info().globalMemory >> 20), device->info().fp64 ? "yes" : "no", device->info().unifiedMemory ? "yes" : "no");
+	gpu::Device* device = selected.get();
 	const Clock::time_point start = Clock::now();
 	const bool timings = argc > 2 && std::string(argv[2]) == "timings";
 	testTurningBands(*device);
 	testSpectral(*device);
 	testKriging(*device);
 	testStatistics(*device);
-	if (!executables.empty()) testExecutables(executables, *device);
+	if (!executables.empty()) testExecutables(executables, cuda ? "-W_CUDA" : "-W_GPU");
 	if (timings) {
 		timeKriging(*device);
 		timeTurningBands(*device);

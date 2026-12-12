@@ -15,18 +15,9 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// ************************************************************************
-// NOT COMPILED WITH NVCC AND NEVER RUN. This file was written on a machine
-// without CUDA (Apple silicon). It mirrors src/geostatOpenCL.cpp, which is
-// tested on an Apple GPU, call for call; the kernels are the same source
-// (gpu/geostatKernels.inc), tested through OpenCL. What has been checked:
-// clang in CUDA mode (-x cuda --cuda-gpu-arch=sm_70) with stub headers for
-// the runtime and cuFFT parses and type-checks this file and the kernels
-// (see the commit that adds it). What has not: nvcc, the real CUDA headers,
-// linking against cudart / cufft, and every run-time behaviour (launch
-// configurations, cuFFT layouts, results). Test it on an Nvidia GPU with
-// test/geostat_gpu adapted to CUDA before relying on it.
-// ************************************************************************
+// Shares the kernels in gpu/geostatKernels.inc with src/geostatOpenCL.cpp.
+// Tested with CUDA 13.4 on an H200 NVL and an RTX PRO 6000 Blackwell.
+// Run `make -C test/geostat_gpu cuda` to compare against the CPU engines.
 //
 // Built into g2s_cuda.so with the QS CUDA device (build/c++-build/Makefile,
 // g2s_cuda.so rule, when nvcc is found) and loaded by
