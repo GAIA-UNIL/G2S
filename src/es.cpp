@@ -1,0 +1,261 @@
+/*
+ * G2S — native Echo Sampling. Distributed under the GNU GPL v3 or later.
+ */
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include "utils.hpp"
+#include "DataImage.hpp"
+#include "jobManager.hpp"
+#include "jobReporting.hpp"
+#include "simulation.hpp"
+#include "echoSampling.hpp"
+
+namespace {
+using Image=g2s::DataImage;
+using Args=std::multimap<std::string,std::string>;
+using Lags=std::vector<std::vector<int>>;
+
+std::string option(Args& args,const std::string& flag,const std::string& fallback="") {
+	auto it=args.find(flag);
+	if(it==args.end()) return fallback;
+	if(args.count(flag)!=1 || it->second.empty()) throw std::invalid_argument("Expected one value for "+flag);
+	auto value=it->second;
+	args.erase(it);
+	return value;
+}
+
+double number(const std::string& value,const std::string& flag,double low,double high) {
+	char* tail=nullptr;
+	double x=std::strtod(value.c_str(),&tail);
+	if(tail==value.c_str() || *tail || !std::isfinite(x) || x<low || x>high)
+		throw std::invalid_argument("Invalid value for "+flag);
+	return x;
+}
+
+unsigned integer(Args& args,const std::string& flag,unsigned fallback,unsigned low=0,
+                 unsigned high=std::numeric_limits<unsigned>::max()) {
+	double x=number(option(args,flag,std::to_string(fallback)),flag,low,high);
+	if(x!=std::floor(x)) throw std::invalid_argument("Expected an integer for "+flag);
+	return static_cast<unsigned>(x);
+}
+
+Image load(FILE* report,const std::string& flag,const std::string& name) {
+	if(name.empty()) throw std::invalid_argument("Missing "+flag);
+	auto image=Image::createFromFile(name);
+	if(image.isEmpty() || !image.dataSize()) throw std::invalid_argument("Cannot load "+flag);
+	g2s::reporting::logInput(report,flag,name,image);
+	return image;
+}
+
+Lags buildOffsets(const Image& di,const Image* kernel,unsigned radius) {
+	const size_t rank=di._dims.size();
+	int bounds[3]={0,0,0};
+	for(size_t d=0;d<rank;++d) {
+		const unsigned r=kernel ? kernel->_dims[d]/2 : radius;
+		bounds[d]=int(std::min(r,di._dims[d]-1));
+	}
+	struct Offset { int x,y,z; int64_t d2; };
+	std::vector<Offset> offsets;
+	for(int z=-bounds[2];z<=bounds[2];++z)
+		for(int y=-bounds[1];y<=bounds[1];++y)
+			for(int x=-bounds[0];x<=bounds[0];++x) {
+				const int64_t d2=int64_t(x)*x+int64_t(y)*y+int64_t(z)*z;
+				if(!d2 || (!kernel && d2>int64_t(radius)*radius)) continue;
+				if(kernel) {
+					const auto& dims=kernel->_dims;
+					size_t i=rank==3 ? dims[2]/2+z : 0;
+					i=(i*dims[1]+dims[1]/2+y)*dims[0]+dims[0]/2+x;
+					const float w=kernel->_data[i];
+					if(!std::isfinite(w) || w<=0.f) continue;
+				}
+				offsets.push_back({x,y,z,d2});
+			}
+	std::stable_sort(offsets.begin(),offsets.end(),[](const Offset& a,const Offset& b){ return a.d2<b.d2; });
+	Lags result;
+	result.reserve(offsets.size());
+	for(const auto& h:offsets) {
+		result.push_back({h.x,h.y});
+		if(rank==3) result.back().push_back(h.z);
+	}
+	return result;
+}
+
+void run(Args& args,FILE* report,jobIdType id) {
+	// These client controls can be forwarded by the G2S server.
+	for(const char* key:{"-p","-silent","-TO","-noTO","-submitOnly","-noReturn"}) args.erase(key);
+	const bool optimizePath=args.erase("-wPO")!=0;
+	EchoParameters p;
+	p.seed=integer(args,"-s",std::chrono::high_resolution_clock::now().time_since_epoch().count());
+	p.neighbors=integer(args,"-n",32,1);
+	p.listSize=integer(args,"-M",8,1,65535);
+	p.randomCount=integer(args,"-R",8);
+	p.k=number(option(args,"-k","1.5"),"-k",1,65535);
+	p.alpha=number(option(args,"-alpha","0"),"-alpha",0,80);
+	p.earlyCount=integer(args,"-R-early",p.randomCount);
+	p.earlyFraction=number(option(args,"-early-frac","0"),"-early-frac",0,1);
+	p.valueCount=integer(args,"-R-val",0);
+	p.valueTolerance=number(option(args,"-val-tol","0"),"-val-tol",0,std::numeric_limits<float>::max());
+	if(args.count("-penalty")) {
+		p.penalty.clear();
+		auto range=args.equal_range("-penalty");
+		for(auto it=range.first;it!=range.second;++it)
+			p.penalty.push_back(number(it->second,"-penalty",0,std::numeric_limits<float>::max()));
+		if(p.penalty.size()!=1 && p.penalty.size()!=64)
+			throw std::invalid_argument("-penalty takes a scalar or 64 informed-fraction weights");
+		args.erase("-penalty");
+	}
+	unsigned available=1;
+	#ifdef _OPENMP
+	available=omp_get_max_threads();
+	#endif
+	if(args.count("-j") && args.count("--jobs")) throw std::invalid_argument("Specify only one of -j and --jobs");
+	const double jobs=number(option(args,args.count("--jobs") ? "--jobs" : "-j","1"),"-j",0,65535);
+	if(jobs==0) throw std::invalid_argument("-j must be positive");
+	const double requested=jobs==std::floor(jobs) ? jobs : std::max(1.,std::floor(jobs*available));
+	if(requested>65535) throw std::invalid_argument("Too many threads requested");
+	const unsigned threads=unsigned(requested);
+	const auto out=option(args,"-o",std::to_string(id));
+	const auto indexOut=option(args,"-oi","id_"+std::to_string(id));
+	const auto kernelName=option(args,"-ki"), pathName=option(args,"-sp"), tableName=option(args,"-kcoh");
+	std::vector<Image> tis,kernels;
+	tis.push_back(load(report,"-ti",option(args,"-ti")));
+	Image& ti=tis.front();
+	auto di=load(report,"-di",option(args,"-di"));
+	const auto dims=ti._dims.size();
+	if((dims!=2 && dims!=3) || dims!=di._dims.size() || ti._nbVariable!=1 || di._nbVariable!=1)
+		throw std::invalid_argument("ES requires one univariate TI and a DI of matching rank (2D or 3D)");
+	if(args.count("-dt")) {
+		const auto type=integer(args,"-dt",0,0,1) ? Image::Categorical : Image::Continuous;
+		ti._types[0]=di._types[0]=type;
+	}
+	if(ti._types!=di._types) throw std::invalid_argument("TI and DI types differ");
+	for(unsigned i=0;i<ti.dataSize();++i)
+		if(!std::isfinite(ti._data[i])) throw std::invalid_argument("TI must be fully informed and finite");
+	if(!kernelName.empty() && args.count("-rmax")) throw std::invalid_argument("Use either -ki or -rmax");
+	const unsigned radius=integer(args,"-rmax",std::max(4u,*std::min_element(ti._dims.begin(),ti._dims.end())/4),
+	                              1,std::numeric_limits<int>::max());
+	if(!args.empty()) throw std::invalid_argument("Unsupported ES argument "+args.begin()->first);
+	if(!kernelName.empty()) {
+		kernels.push_back(load(report,"-ki",kernelName));
+		auto& kernel=kernels[0];
+		if(kernel._dims.size()!=dims || kernel._nbVariable!=1 ||
+		   std::any_of(kernel._dims.begin(),kernel._dims.end(),[](unsigned n){return n%2==0;}))
+			throw std::invalid_argument("-ki requires odd sizes, one variable and the DI rank");
+	}
+	Image table;
+	if(!tableName.empty()) {
+		table=load(report,"-kcoh",tableName);
+		if(table._dims.size()==dims+1) table.convertFirstDimInVariable();
+		if(table._dims!=ti._dims || ti.dataSize()>16777216)
+			throw std::invalid_argument("-kcoh requires a TI-sized table with exactly representable indices");
+		for(unsigned i=0;i<table.dataSize();++i) {
+			float v=table._data[i];
+			if(!std::isfinite(v) || v<-1 || v>=ti.dataSize() || v!=std::floor(v))
+				throw std::invalid_argument("Invalid -kcoh source index");
+		}
+	}
+	Image sp;
+	if(!pathName.empty()) {
+		sp=load(report,"-sp",pathName);
+		if(sp._dims!=di._dims || sp._nbVariable!=1) throw std::invalid_argument("-sp must match the DI");
+	}
+	std::vector<g2s_path_index_t> path;
+	std::vector<g2s_path_index_t> posterior(di.dataSize(),std::numeric_limits<g2s_path_index_t>::max());
+	unsigned hard=0;
+	for(unsigned i=0;i<di.dataSize();++i) {
+		if(std::isinf(di._data[i])) throw std::invalid_argument("DI must contain finite values or NaN");
+		if(!std::isnan(di._data[i])) {
+			posterior[i]=0; // strict precedence, including for the first simulated cell
+			++hard;
+		}else if(sp.isEmpty() || sp._data[i]!=-std::numeric_limits<float>::infinity()) {
+			path.push_back(i);
+		}
+	}
+	std::mt19937 generator(p.seed);
+	if(sp.isEmpty()) std::shuffle(path.begin(),path.end(),generator);
+	else std::stable_sort(path.begin(),path.end(),[&](unsigned a,unsigned b){
+		const float x=sp._data[a], y=sp._data[b];
+		return std::isnan(y) ? !std::isnan(x) : x<y;
+	});
+	for(size_t i=0;i<path.size();++i) posterior[path[i]]=i+1;
+	auto indexMap=di.emptyCopy(true);
+	indexMap.setEncoding(Image::UInteger);
+	auto* sources=reinterpret_cast<unsigned*>(indexMap._data);
+	std::fill_n(sources,di.dataSize(),std::numeric_limits<unsigned>::max());
+	g2s::reporting::logParameter(report,"seed",std::to_string(p.seed));
+	g2s::reporting::logParameter(report,"threads",std::to_string(threads));
+	g2s::reporting::logParameter(report,"path_optimization",g2s::reporting::boolString(optimizePath));
+	g2s::reporting::logParameter(report,"neighbors",std::to_string(p.neighbors));
+	g2s::reporting::logParameter(report,"list_size",std::to_string(p.listSize));
+	g2s::reporting::logParameter(report,"random_candidates",std::to_string(p.randomCount));
+	g2s::reporting::logParameter(report,"simulation_path_size",std::to_string(path.size()));
+	const auto begin=std::chrono::steady_clock::now();
+	if(!path.empty()) {
+		Image* kernel=kernels.empty() ? nullptr : &kernels[0];
+		std::vector<Lags> offsets;
+		offsets.push_back(buildOffsets(di,kernel,radius));
+		// Avoid reserving more per-worker scratch space than there are lags.
+		const unsigned neighbors=std::min<size_t>(p.neighbors,offsets.front().size());
+		EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
+		                           kernel,table.isEmpty() ? nullptr : &table);
+		std::uniform_real_distribution<float> uniform(0.f,1.f);
+		std::vector<float> seeds(path.size());
+		for(float& seed:seeds) seed=uniform(generator);
+		simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
+		           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
+		           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+	}
+	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+	fprintf(report,"computation time: %.0f ms\n",ms);
+	g2s::reporting::recordMetric(report,"duration_ms",std::to_string(ms));
+	const std::string first="im_1_"+std::to_string(id), second="im_2_"+std::to_string(id);
+	di.write(out);
+	indexMap.write(indexOut);
+	di.write(first);
+	indexMap.write(second);
+	g2s::reporting::recordOutputDescriptor(report,1,"simulation",first);
+	g2s::reporting::recordOutputDescriptor(report,2,"indexmap",second);
+	g2s::reporting::logOutput(report,"simulation_image",out,di);
+	g2s::reporting::logOutput(report,"index_image",indexOut,indexMap);
+	g2s::reporting::markFinished(report,ms);
+}
+} // namespace
+
+int main(int argc,char const* argv[]) {
+	auto args=g2s::argumentReader(argc,argv);
+	if(args.count("-h") || args.count("--help")) {
+		printf("Echo Sampling (es) -ti TI -di DI [-dt 0|1] [-n 32] [-M 8] [-R 8] [-k 1.5] [-s seed] [-j jobs] [-wPO]\n"
+		       "  [-sp path] [-rmax radius | -ki kernel] [-alpha 0] [-penalty 0] [-kcoh table]\n"
+		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n");
+		return 0;
+	}
+	FILE* report=stderr;
+	try {
+		jobIdType id=0;
+		if(args.count("-r")) {
+			report=g2s::reporting::openReportFile(option(args,"-r").c_str(),id);
+			if(!report) throw std::runtime_error("Cannot open report");
+		}
+		id=integer(args,"-id",id);
+		g2s::reporting::markStarted(report,"es");
+		run(args,report,id);
+		return 0;
+	}catch(const std::exception& e) {
+		fprintf(report ? report : stderr,"ES error: %s\n",e.what());
+		if(report) g2s::reporting::recordError(report,e.what());
+		return 1;
+	}
+}

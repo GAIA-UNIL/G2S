@@ -156,4 +156,5 @@ change_odc.md
 # Published favicon PNG/ICO assets in docs/assets/icons/ are intentional tracked files.
 /build/fftw-simd/cache/
 /build/fftw-simd/install/
+/test/echo_sampling/out/
 /test/qs_kernels/out/

@@ -67,6 +67,8 @@ public:
 
 	virtual bool useRawNeighborValues() const { return false; }
 	virtual bool strictInformedNeighbors() const { return false; }
+	// Vector samplers with per-cell state may also need to handle the marginal draw.
+	virtual bool sampleEmptyNeighborhood() const { return false; }
 	virtual int resolveTiId(float rawValue, unsigned tiCount) const {
 		(void)tiCount;
 		return int(rawValue);

@@ -120,6 +120,45 @@ Both publication workflows run `python build/python-build/tests/test_concurrency
 
 Wheel preprocessing downloads `zmq.h` from libzmq 4.3.5 because pyzmq's installed include directories are not guaranteed to contain the C header. The Windows libzmq configuration supplies CMake's 3.5 compatibility policy floor for CMake 4 runners. Shared headers use portable constants instead of the non-standard `M_PI` macro, which is unavailable in a default MSVC compilation. Package version loading uses `module_from_spec()` plus `exec_module()`, which remains available on Python 3.15.
 
+## Native Echo Sampling
+
+The server names `es`, `ES` and `EchoSampling` select the native `es` executable. Build the server, algorithm and registry from the repository root with `make -C build g2s_server es algoNames`. Restart the server from the updated build. A Python call with an existing G2S client looks like this.
+
+```python
+import numpy as np
+from g2s import g2s
+
+z, y, x = np.indices((12, 24, 32))
+ti = (np.sin(x / 4 + z / 3) + np.cos(y / 3 - z / 4) > 0).astype(np.float32)
+di = np.full((8, 16, 20), np.nan, np.float32)
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
+             "-n", 16, "-M", 8, "-R", 8, "-k", 1.5, "-s", 731, "-j", 4)
+simulation, indices = result["simulation"], result["indexmap"]
+```
+
+Use one fully informed, finite training image (TI) and one destination image (DI) of the same rank. Each image has one continuous (`-dt [0]`) or categorical (`-dt [1]`) variable. NumPy uses `(y, x)` or `(z, y, x)`. Image sizes may differ. Finite DI values stay fixed and NaNs request simulation. A simulated cell's `indexmap` entry indexes `ti.ravel()` from zero. Hard and masked cells carry the unsigned sentinel `4294967295`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-n` | 32 | Maximum number of informed neighbors, nearest first |
+| `-M` | 8 | Number of ranked TI locations retained per cell |
+| `-R` | 8 | Extra random TI proposals per nonempty propagated set |
+| `-k` | 1.5 | Select zero-based rank `floor(U * k)` for uniform U in [0, 1), capped at the last available rank |
+| `-s`, `-j` | clock seed, 1 worker | Fixed seed for repeatability and G2S worker count. Fractional job values scale the available OpenMP threads |
+| `-sp`, `-wPO` | shuffled, off | Optional DI-sized priorities in ascending order, with negative infinity masking unknown cells. The flag enables common dependency ordering |
+| `-rmax` or `-ki` | larger of 4 and a quarter of the shortest TI axis, rounded down | Search radius or an odd-sized, same-rank kernel with positive finite weights on active lags |
+| `-alpha` | 0 | Multiply weights by `exp(-alpha * distance / farthest_distance)` before normalizing |
+| `-penalty` | 0 | Weight of the fraction of neighbors reusing a coherent TI position. Accepts one weight or 64 log-spaced informed-fraction weights |
+| `-R-early`, `-early-frac` | same as `-R`, 0 | Override the random proposal count for the initial fraction of the path |
+| `-R-val`, `-val-tol` | 0, 0 | Propose additional shifted locations matching a neighbor's value within the tolerance, using nearby sorted values if the interval is empty |
+| `-kcoh` | absent | Optional alternative source indices in a float32 array shaped `ti.shape + (K,)`. Use -1 for absent entries. The TI may have at most 2²⁴ cells when using this table |
+
+`src/es.cpp` prepares the path, seeds and offsets. `simulation()` in `include/simulation.hpp` schedules workers, collects earlier informed neighbors, waits for dependencies and writes both outputs. `EchoSamplingModule` in `include/echoSampling.hpp` maintains a list for each cell. It initializes hard-data lists once and requests the empty-neighborhood callback to seed lists even at the first unconditional draw. An earlier cell's list is complete when the driver publishes its value.
+
+For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. Candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
+
+With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
+
 ## Native Direct Sampling
 
 Native `ds` is implemented by `src/ds.cpp` and `include/directSampling.hpp`. It intentionally reuses the generic `simulation()` / `simulationFull()` orchestration and only opts into additional `SamplingModule` hooks for raw neighbor values, strict informed-neighbor filtering, safe TI-id resolution, per-node sample context, and kernel flat-index mapping. Legacy `ds-l` remains implemented by `src/ds-l.cpp` and should not be changed when working on native DS behavior.
