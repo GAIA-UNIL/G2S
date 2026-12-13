@@ -25,9 +25,7 @@
 #include "simulationUpdateCallback.hpp"
 #include "jobReporting.hpp"
 #include "qsTransformUtils.hpp"
-#ifdef G2S_BROWSER_BUILD
 #include <atomic>
-#endif
 #include <thread>
 #include <execution>
 
@@ -40,11 +38,12 @@ namespace g2s_browser_progress_detail {
 }
 #endif
 
-void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &TIs, std::vector<g2s::DataImage> &kernels, SamplingModule &samplingModule,
+bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &TIs, std::vector<g2s::DataImage> &kernels, SamplingModule &samplingModule,
 	std::vector<std::vector<std::vector<int> > > &pathPositionArray, g2s_path_index_t* solvingPath, g2s_path_index_t numberOfPointToSimulate, g2s::DataImage *ii, g2s::DataImage *kii, float* seedArray, unsigned* importDataIndex, std::vector<unsigned> numberNeighbor, g2s::DataImage *nii, g2s::DataImage *kvi,
 	std::vector<std::vector<float> > categoriesValues, unsigned nbThreads=1, bool fullStationary=false, bool circularSim=false, bool forceSimulation=false, bool kernelAutoSelection=false, bool withPathOptim=false, g2s_path_index_t* inputPosteriorPath=nullptr,
 	g2s_simulation_update_callback_t updateCallback=nullptr, void* updateCallbackUserData=nullptr, const qs_transform_utils::TransformContext* transformContext=nullptr,
 	const std::vector<std::vector<int> >* kernelFlatIndexArray=nullptr, unsigned globalSeed=0){
+	std::atomic<bool> noCandidate(false);
 
 
 	g2s_path_index_t displayRatio=std::max(numberOfPointToSimulate/g2s_path_index_t(100),g2s_path_index_t(1));
@@ -296,12 +295,13 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 	#ifdef G2S_BROWSER_BUILD
 	#pragma omp parallel for num_threads(nbThreads) schedule(monotonic:dynamic,1) default(none) firstprivate(adjustedPath,kernelAutoSelection,forceSimulation, kvi, nii, kii, displayRatio, circularSim, fullStationary, numberOfVariable,categoriesValues,numberOfPointToSimulate, \
-		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, withPathOptim, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches, g2s_browser_progress_detail::vectorCompleted, g2s_browser_progress_detail::vectorReported)
+		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, withPathOptim, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared(noCandidate, pathPositionArray, di, samplingModule, TIs, kernels, transformCaches, g2s_browser_progress_detail::vectorCompleted, g2s_browser_progress_detail::vectorReported)
 	#else
 	#pragma omp parallel for num_threads(nbThreads) schedule(monotonic:dynamic,1) default(none) firstprivate(adjustedPath,kernelAutoSelection,forceSimulation, kvi, nii, kii, displayRatio, circularSim, fullStationary, numberOfVariable,categoriesValues,numberOfPointToSimulate, \
-		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, withPathOptim, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
+		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, withPathOptim, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared(noCandidate, pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
 	#endif
 	for (g2s_path_index_t optimIndexPath = 0; optimIndexPath < numberOfPointToSimulate; ++optimIndexPath){
+		if(noCandidate.load(std::memory_order_relaxed)) continue;
 		
 		// if(indexPath<TIs[0].dataSize()/TIs[0]._nbVariable-1000){
 		// 	unsigned currentCell=solvingPath[indexPath];
@@ -460,7 +460,7 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 						if(dataIsInformed){
 							unsigned numberOfNaN=0;
 							float val;
-							while(true) {
+							while(!noCandidate.load(std::memory_order_relaxed)) {
 								numberOfNaN=0;
 								for (unsigned int i = 0; i < di._nbVariable; ++i)
 								{
@@ -526,7 +526,7 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 					if(di._types[i]==g2s::DataImage::Categorical){
 						for (size_t k = 0; k < categoriesValues[idCategorie].size(); ++k)
 						{
-							data[id] = (neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
+							data[id] = std::isnan(neighborValueArrayVector[j][i]) ? NAN : float(neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
 							id++;
 						}
 						idCategorie++;
@@ -545,6 +545,7 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 		// 	}
 		// }
 
+		if(noCandidate.load(std::memory_order_relaxed)) continue;
 		SamplingModule::matchLocation importIndex;
 		importIndex.TI=0;
 		importIndex.index=INT_MAX;
@@ -631,7 +632,7 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 					}
 				}
 				if(cumulated==0)fprintf(logFile, "error - no available data with complete vector, if you have data for each variable try with -fs option");
-				unsigned position=int(floor(localSeed*(cumulated/TIs[0]._nbVariable)))*TIs[0]._nbVariable;
+				unsigned position=unsigned(localSeed*cumulated);
 
 				cumulated=0;
 
@@ -645,15 +646,21 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 							locHasNan|=std::isnan(TIs[i]._data[k*TIs[i]._nbVariable+j]);
 						}
 						cumulated+=!locHasNan;
-						if(position<=cumulated){
+						if(position<cumulated){
 							importIndex.TI=i;
 							importIndex.index=k;
 							break;
 						}
 					}
-					if(position<=cumulated)break;
+					if(position<cumulated)break;
 				}
 			}
+		}
+		// A failed pattern has no source. Release workers waiting for this cell
+		// instead of importing a masked value or terminating an embedding process.
+		if(importIndex.TI>=TIs.size()){
+			noCandidate.store(true, std::memory_order_relaxed);
+			continue;
 		}
 		// import data
 		//memcpy(di._data+currentCell*di._nbVariable,TIs[importIndex.TI]._data+importIndex.index*TIs[importIndex.TI]._nbVariable,TIs[importIndex.TI]._nbVariable*sizeof(float));
@@ -703,7 +710,7 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 	for (int i = 0; i < nbThreads; ++i)
 	{
-		delete externalMemory4IndexComputation[i];
+		delete[] externalMemory4IndexComputation[i];
 		externalMemory4IndexComputation[i]=nullptr;
 	}
 
@@ -711,13 +718,15 @@ void simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 	if(localPosteriorPathAllocated){
 		free(posteriorPath);
 	}
+	return !noCandidate.load();
 }
 
-void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &TIs, std::vector<g2s::DataImage> &kernels, SamplingModule &samplingModule,
+bool simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &TIs, std::vector<g2s::DataImage> &kernels, SamplingModule &samplingModule,
 	std::vector<std::vector<std::vector<int> > > &pathPositionArray, g2s_path_index_t* solvingPath, g2s_path_index_t numberOfPointToSimulate, g2s::DataImage *ii, g2s::DataImage *kii, float* seedArray, unsigned* importDataIndex, std::vector<unsigned> numberNeighbor, g2s::DataImage *nii, g2s::DataImage *kvi,
 	std::vector<std::vector<float> > categoriesValues, unsigned nbThreads=1, bool fullStationary=false, bool circularSim=false, bool forceSimulation=false, g2s_path_index_t* inputPosteriorPath=nullptr,
 	g2s_simulation_update_callback_t updateCallback=nullptr, void* updateCallbackUserData=nullptr, const qs_transform_utils::TransformContext* transformContext=nullptr,
 	const std::vector<std::vector<int> >* kernelFlatIndexArray=nullptr, unsigned globalSeed=0){
+	std::atomic<bool> noCandidate(false);
 	
 	g2s_path_index_t displayRatio=std::max(numberOfPointToSimulate/g2s_path_index_t(100),g2s_path_index_t(1));
 #ifdef G2S_BROWSER_BUILD
@@ -770,13 +779,13 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 
 	#ifdef G2S_BROWSER_BUILD
 	#pragma omp parallel for num_threads(nbThreads) schedule(monotonic:dynamic,1) default(none) firstprivate(forceSimulation, kvi, nii, kii, displayRatio,circularSim, fullStationary, numberOfVariable, categoriesValues, numberOfPointToSimulate, \
-		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches, g2s_browser_progress_detail::fullCompleted, g2s_browser_progress_detail::fullReported)
+		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared(noCandidate, pathPositionArray, di, samplingModule, TIs, kernels, transformCaches, g2s_browser_progress_detail::fullCompleted, g2s_browser_progress_detail::fullReported)
 	#else
 	#pragma omp parallel for num_threads(nbThreads) schedule(monotonic:dynamic,1) default(none) firstprivate(forceSimulation, kvi, nii, kii, displayRatio,circularSim, fullStationary, numberOfVariable, categoriesValues, numberOfPointToSimulate, \
-		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
+		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, updateCallback, updateCallbackUserData, transformContext, kernelFlatIndexArray, rawNeighborValues, strictInformedNeighbors, globalSeed) shared(noCandidate, pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
 	#endif
 	for (g2s_path_index_t indexPath = 0; indexPath < numberOfPointToSimulate; ++indexPath){
-		
+		if(noCandidate.load(std::memory_order_relaxed)) continue;
 
 		unsigned moduleID=0;
 		#if _OPENMP
@@ -847,7 +856,7 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 					if(needToBeadd){
 						unsigned numberOfNaN=0;
 						float val;
-						while(true) {
+						while(!noCandidate.load(std::memory_order_relaxed)) {
 							numberOfNaN=0;
 							for (unsigned int i = 0; i < di._nbVariable; ++i)
 							{
@@ -910,7 +919,7 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 					if(di._types[i]==g2s::DataImage::Categorical){
 						for (size_t k = 0; k < categoriesValues[idCategorie].size(); ++k)
 						{
-							data[id] = (neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
+							data[id] = std::isnan(neighborValueArrayVector[j][i]) ? NAN : float(neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
 							id++;
 						}
 						idCategorie++;
@@ -921,6 +930,7 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 		}
 
 
+		if(noCandidate.load(std::memory_order_relaxed)) continue;
 		SamplingModule::matchLocation importIndex;
 
 		importIndex.TI=0;
@@ -993,7 +1003,7 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 					}
 				}
 				if(cumulated==0)fprintf(logFile, "error - no available data for variable: %d", currentVariable);
-				unsigned position=int(floor(localSeed*(cumulated/TIs[0]._nbVariable)))*TIs[0]._nbVariable;
+				unsigned position=unsigned(localSeed*cumulated);
 
 				cumulated=0;
 
@@ -1007,15 +1017,21 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 							locHasNan|=std::isnan(TIs[i]._data[k*TIs[i]._nbVariable+j]);
 						}
 						cumulated+=!locHasNan;
-						if(position<=cumulated){
+						if(position<cumulated){
 							importIndex.TI=i;
 							importIndex.index=k;
 							break;
 						}
 					}
-					if(position<=cumulated)break;
+					if(position<cumulated)break;
 				}
 			}
+		}
+		// A failed pattern has no source. Release workers waiting for this cell
+		// instead of importing a masked value or terminating an embedding process.
+		if(importIndex.TI>=TIs.size()){
+			noCandidate.store(true, std::memory_order_relaxed);
+			continue;
 		}
 		// import data
 		//memcpy(di._data+currentCell*di._nbVariable,TIs[importIndex.TI]._data+importIndex.index*TIs[importIndex.TI]._nbVariable,TIs[importIndex.TI]._nbVariable*sizeof(float));
@@ -1062,12 +1078,13 @@ void simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 
 	for (int i = 0; i < nbThreads; ++i)
 	{
-		delete externalMemory4IndexComputation[i];
+		delete[] externalMemory4IndexComputation[i];
 		externalMemory4IndexComputation[i]=nullptr;
 	}
 	if(localPosteriorPathAllocated){
 		free(posteriorPath);
 	}
+	return !noCandidate.load();
 }
 
 void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, std::vector<g2s::DataImage> &TIs, g2s::DataImage &kernel, SamplingModule &samplingModule,

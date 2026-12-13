@@ -33,7 +33,7 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-sp` | Simulation path, array of the size of the simulation grid containing values that specify the simulation path (from low to high). Default is a random path. Equal values are accepted but will always be ordered in the same way (i.e. not random). -&infin; values are not simulated. In case of multiple variables, a vector simulation is default (same path for all variables) and the simulation path should be one dimension less than the number of variables. If you prefer a full simulation, provide an array containing the path for each variable and use the "-fs" flag below. | |
 | `-s` | Random seed value. | |
 | `-W_GPU` | Use integrated GPU if available. | |
-| `-W_CUDA` | Use Nvidia Cuda compatible GPU: specify the device id. (e.g., <code>'-W_CUDA',0,1</code> to use the first two GPUs). | |
+| `-W_CUDA` | Select visible CUDA devices by zero-based index or full GPU UUID from `nvidia-smi -L`. You can mix both forms, e.g. <code>'-W_CUDA',0,'GPU-ab112233-4455-6677-8899-aabbccddeeff'</code>. | |
 
 ### Advanced parameters
 

@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-12-13
+
+- Fixed native QuickSampling CUDA ranking for categorical, continuous and mixed variables. Rebuild the executable and plugin together. Previous categorical and mixed CUDA simulations may be invalid.
+- Fixed stale neighbourhood entries, border and source masks, categorical expansion with missing values, and score comparisons across training images with unequal FFT volumes. These shared fixes can change CPU results in those cases. See the [validation report](benchmark/qs_cuda/README.md).
+
 ## 2026-11-11
 
 - The MATLAB interface is now built on the C++ MEX / MATLAB Data API (`src_interfaces/matlab_interface_modern.cpp`, R2018a+), ported onto the 1.0 interface template (result struct, `-legacy_output`, `-returnMeta`, job-grid JSON, browser transport). The C API interface (`matlab_interface.cpp`) remains available with `G2S_MATLAB_LEGACY_API=1`.

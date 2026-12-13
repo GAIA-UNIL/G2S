@@ -18,6 +18,17 @@
 - the second part is composed of different interfaces that communicate with the server through ZeroMQ. Interfaces can be added for each software. Similarly, G2S can be extended for any other geostatistical simulation algorithm.
 
 Currently the **G2S** interface is available for *MATLAB* and *Python*. **G2S** is provided with **QS** (QuickSampling), **AS** (Anchor Sampling), native **DS** (Direct Sampling), and **NDS** (Narrow Distribution Selection).
+
+### QuickSampling on NVIDIA GPUs
+
+Build and deploy **both** the QS executable and the CUDA plugin. Older CUDA plugins can select the least similar categorical neighbourhood, even when the returned value agrees with the index map. Recompute affected categorical and mixed simulations. A CUDA request now fails on a CPU-only build or with an incompatible plugin. See the [score definition, regression tests and RTX measurements](benchmark/qs_cuda/README.md).
+
+With CUDA enabled, QS and AutoQS accept visible zero-based ordinals or full GPU UUIDs after `-W_CUDA`. For example, use `'-W_CUDA', 'GPU-ab112233-4455-6677-8899-aabbccddeeff'` with your own UUID from `nvidia-smi -L`. The prefix is optional and matching ignores case. Repeat a selector for multiple workers on one device. Set `-j` to the total number of workers, including any CPU workers.
+
+Run `make -C test/qs_cuda` without a GPU to check device selection and FFT scores. On a CUDA host, run `make -C test/qs_cuda cuda GPU_UUID="$GPU_UUID"` after building the plugin. The [test instructions](test/qs_cuda/README.md) include native server integration checks.
+
+### Native simulation features
+
 Native QS supports deterministic CPU-side search-pattern transforms through `-rmi` rotation maps and `-smi` isotropic scale maps. These maps transform simulation-side neighborhood lookups while leaving the training image unchanged and keeping TI/kernel scoring on the original template offsets. The Python 2D transform examples use 500x500 Strebelle simulations with `-j 1.0001`, stronger transform maps, saved baseline comparison figures, and a constant-rotation diagnostic that compares `-rmi +pi/2` against rotated training images.
 Native DS is available as `ds`, `DS`, or `DirectSampling`; the old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Native DS honors `-ii` TI-selection maps in vector and full simulation, including initial nodes that have no informed neighbors yet. DS candidate scans now use an array-free deterministic pseudo-random permutation keyed by the global seed, local per-node seed, path order, and variable instead of a contiguous wrapped TI segment, path sorting and strict-informed parallel neighbor waits are deterministic for same-seed reproducibility, and the common continuous norms `1` and `2` avoid generic `pow` calls in the hot score loop.
 The repository also includes a dedicated **SNESIM** executable for categorical multigrid simulation.

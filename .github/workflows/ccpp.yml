@@ -51,6 +51,7 @@ jobs:
 
     - name: Run QS kernel tests
       run: |
+        make -C test/qs_cuda
         make -C test/qs_kernels
         if [ "$(uname -m)" = "x86_64" ]; then
           for flags in "-msse3" "-mavx2 -mfma"; do

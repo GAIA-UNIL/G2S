@@ -230,7 +230,7 @@ void simulationAD(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> 
 					if(di._types[i]==g2s::DataImage::Categorical){
 						for (size_t k = 0; k < categoriesValues[idCategorie].size(); ++k)
 						{
-							data[id] = (neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
+							data[id] = std::isnan(neighborValueArrayVector[j][i]) ? NAN : float(neighborValueArrayVector[j][i] == categoriesValues[idCategorie][k]);
 							id++;
 						}
 						idCategorie++;

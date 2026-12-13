@@ -23,6 +23,7 @@
 #include "samplingModule.hpp"
 #include "AcceleratorDevice.hpp"
 #include "fKst.hpp"
+#include "qsScore.hpp"
 
 
 
@@ -120,7 +121,13 @@ public:
 		//fprintf(stderr, "%f\n", errors[0]);
 		//fKst::findKSmallest(_errors,3,extendK, localErrors, localPosition);
 
-		unsigned selectedIndex=int(floor(seed*localk*(ceil(vectorSize/localk)/vectorSize)));
+		// Exhaustion is possible with border, missing-data and verbatim exclusions.
+		// Preserve the fractional rank law, truncated to usable candidates.
+		unsigned available=0;
+		while(available<unsigned(extendK) && std::isfinite(errors[localPosition[available]])) ++available;
+		if(!available) return {UINT_MAX,UINT_MAX}; // the simulation cancels all dependent workers
+		const float ranks=localk*(ceil(vectorSize/localk)/vectorSize);
+		unsigned selectedIndex=std::min(available-1, unsigned(seed*std::min(ranks,float(available))));
 		unsigned selectedTI=localPosition[selectedIndex]/extendK;
 		//fprintf(stderr, "mask : %f\n", (_cdmV[moduleID][selectedTI]->getCrossErrorArray())[encodedPosition[localPosition[selectedIndex]]]);
 		//fprintf(stderr, "position %d \n",encodedPosition[localPosition[selectedIndex]] );
@@ -166,7 +173,7 @@ public:
 
 		for (int i = 0; i < extendK; ++i)
 		{
-			// unsigned selectedIndex=idTI4Sampling*extendK+i;//int(floor(seed*_k*(ceil(vectorSize/_k)/vectorSize)));
+			if(!std::isfinite(errors[localPosition[i]])) break;
 			unsigned selectedTI=localPosition[i]/extendK;
 			unsigned indexInTI=_cdmV[moduleID][selectedTI]->cvtIndexToPosition(encodedPosition[localPosition[i]]);
 			matchLocation result;
@@ -486,7 +493,7 @@ private:
 		}
 		if(idTI4Sampling>=0){
 			std::fill(toUpdate,toUpdate+vectorSize,false);
-			toUpdate[idTI4Sampling]=true;
+			if(unsigned(idTI4Sampling)<vectorSize) toUpdate[idTI4Sampling]=true;
 			localNbThreadOverTI=1;
 		}
 
@@ -522,12 +529,10 @@ private:
 					if(!_completeTIs)
 					{
 						_cdmV[moduleID][i]->maskCroossErrorWithVariable(variableOfInterest);
+						const float floor=g2s::qsSupportFloor(_cdmV[moduleID][i]->_coefficientMatrix[1],convertedNeighborValueArrayVector);
 						#pragma omp simd
-						for (unsigned int j = 0; j < _cdmV[moduleID][i]->getErrorsArraySize(); ++j)
-						{
-							errorsArray[j]=-std::fabs(errorsArray[j]/(crossErrorsArray[j]*crossErrorsArray[j]*crossErrorsArray[j]*crossErrorsArray[j]));
-							if(crossErrorsArray[j]==0.0f) errorsArray[j]=-INFINITY;
-						}
+						for (unsigned j = 0; j < sizeArray; ++j)
+							errorsArray[j]=g2s::qsCrossScore(errorsArray[j],crossErrorsArray[j],sizeArray,floor);
 					}
 
 					if(_noVerbatim && (verbatimRecord.TI==i)){
@@ -570,7 +575,7 @@ private:
 							if(localError[l] > localError[bestIndex]) bestIndex=l;
 						}
 
-						errors[i*extendK+j]=localError[bestIndex];
+						errors[i*extendK+j]=std::isfinite(localError[bestIndex]) ? localError[bestIndex] : -INFINITY;
 						encodedPosition[i*extendK+j]=localEncodedPosition[bestIndex];
 						localError[bestIndex]=-INFINITY;
 					}
@@ -590,6 +595,12 @@ private:
 					}
 
 					localCdmV->searchKBiggest(errors+i*extendK,encodedPosition+i*extendK,extendK,seed);
+				}
+				// Raw inverse FFT values share a pattern constant, but not the
+				// transform volume. Normalize only the retained scores for a merge.
+				if(_completeTIs && vectorSize>1){
+					const float volume=_cdmV[moduleID][i]->getErrorsArraySize();
+					for(int j=0; j<extendK; ++j) errors[i*extendK+j]/=volume;
 				}
 			}
 		}

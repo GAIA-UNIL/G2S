@@ -17,6 +17,7 @@
 
 #include <cstring>
 #include "CPUThreadDevice.hpp"
+#include "qsScore.hpp"
 #include "sharedMemoryManager.hpp"
 #include "utils.hpp"
 #include "complexMulti.hpp"
@@ -268,19 +269,7 @@ unsigned CPUThreadDevice::cvtIndexToPosition(unsigned index){
 }
 
 unsigned CPUThreadDevice::cvtPositionToIndex(unsigned position){
-
-	unsigned index=0;
-	unsigned divFactor=1;
-	for (int i = int(_fftSize.size()-1); i>=0; --i)
-	{
-	    divFactor*=_srcSize[i];
-	}
-	for (int i = int(_fftSize.size()-1); i>=0; --i)
-	{
-		divFactor/=_srcSize[i];
-		index=index*_fftSize[i] + (_fftSize[i]-(position/(divFactor)+_min[i])%_srcSize[i]-1);
-	}
-	return index;
+	return g2s::qsPositionToIndex(position, _srcSize, _fftSize, _min);
 }
 
 // void CPUThreadDevice::setValueInErrorArrayWithRadius(unsigned position, float value, float radius){
@@ -363,6 +352,14 @@ bool  CPUThreadDevice::candidateForPattern(std::vector<std::vector<int> > &neigh
 			if(_min[j]>neighborArrayVector[i][j])_min[j]=neighborArrayVector[i][j];
 			if(_max[j]<neighborArrayVector[i][j])_max[j]=neighborArrayVector[i][j];
 		}
+	}
+	for (size_t d=0; d<_srcSize.size(); ++d) {
+		if (unsigned(_max[d]-_min[d]) < _srcSize[d]) continue;
+		if (!_circularTI) return false;
+		std::vector<std::vector<int>> folded;
+		std::vector<std::vector<float>> sums;
+		g2s::qsFoldPattern(_srcSize,neighborArrayVector,neighborValueArrayVector,folded,sums);
+		return candidateForPattern(folded,sums,variablesCoefficient,delta0);
 	}
 	
 	{
@@ -506,9 +503,19 @@ void CPUThreadDevice::maskLayerWithVariable(unsigned layer, unsigned variable){
 		}
 	}
 
-	for (unsigned int i = 0; i < _realSpaceSize; ++i){
-		_realSpaceArray[layer][i]*=((dataType_g2s*)_srcCplx[convertedVariable].space)[(i+deltaCross)%_realSpaceSize];
-
-		//-((1.f-[j])*1.1f)*FLT_MAX);
+	const auto* mask=static_cast<const float*>(_srcCplx[convertedVariable].space);
+	for (unsigned i = 0; i < _realSpaceSize; ++i){
+		if(!std::isfinite(_realSpaceArray[layer][i])) continue;
+		unsigned centre=i+deltaCross; // a valid non-circular pattern never wraps
+		if(_circularTI){
+			centre=0;
+			unsigned stride=1;
+			for(size_t d=0; d<_fftSize.size(); ++d){
+				const unsigned n=_fftSize[d];
+				centre+=((i/stride%n+n-unsigned(-_min[d])%n)%n)*stride;
+				stride*=n;
+			}
+		}
+		if(!mask[centre]) _realSpaceArray[layer][i]=0.f;
 	}
 }

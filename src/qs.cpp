@@ -44,11 +44,9 @@ typedef unsigned jobIdType;
 #ifdef WITH_OPENCL
 #include "OpenCLGPUDevice.hpp"
 #endif
-// #ifdef WITH_CUDA
-// 	#include <cuda_runtime.h>
-// 	#include "NvidiaGPUAcceleratorDevice.hpp"
-// #endif // WITH_CUDA
-#include <dlfcn.h>
+#ifdef WITH_CUDA
+#include "qsCuda.hpp"
+#endif
 
 
 #include "CPUThreadAcceleratorDevice.hpp"
@@ -858,7 +856,6 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	}
 	arg.erase("-W_GPU");
 
-	bool withCUDA=false;
 	bool cudaRequested=(arg.count("-W_CUDA") >= 1);
 	std::vector<int> cudaDeviceList;
 
@@ -868,46 +865,17 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	#ifdef WITH_CUDA
 	void* g2s_cudaLibrary_handle=nullptr;
 
-	if ((arg.count("-W_CUDA") >= 1))
-	{
-		g2s_cudaLibrary_handle = dlopen("./g2s_cuda.so", RTLD_LAZY);
-		if(g2s_cudaLibrary_handle){
-			withCUDA=true;
-			typedef void (*g2s_cudaGetDeviceCount_t)(int *);
-			g2s_cudaGetDeviceCount_t g2s_cudaGetDeviceCount = reinterpret_cast<g2s_cudaGetDeviceCount_t>(dlsym(g2s_cudaLibrary_handle, "g2s_cudaGetDeviceCount"));
-			if(!g2s_cudaGetDeviceCount){
-				fprintf(reportFile, "could not load g2s_cudaGetDeviceCount\n");
-				withCUDA=false;
-			}
-
-			NvidiaGPUAcceleratorDevice = reinterpret_cast<c_NvidiaGPUAcceleratorDevice_t>(dlsym(g2s_cudaLibrary_handle, "c_NvidiaGPUAcceleratorDevice"));
-			if(!NvidiaGPUAcceleratorDevice){
-				fprintf(reportFile, "could not load NvidiaGPUAcceleratorDevice\n");
-				withCUDA=false;
-			}
-
-			int cudaDeviceAvailable=0;
-			if(g2s_cudaGetDeviceCount){
-				g2s_cudaGetDeviceCount(&cudaDeviceAvailable);
-			}
-			std::multimap<std::string, std::string>::iterator deviceString=arg.lower_bound("-W_CUDA");
-			if(deviceString==arg.upper_bound("-W_CUDA")){
-				for (int i = 0; i < cudaDeviceAvailable; ++i)
-				{
-					cudaDeviceList.push_back(i);
-				}
-			}
-			while(deviceString!=arg.upper_bound("-W_CUDA")){
-				int deviceId=atoi((deviceString->second).c_str());
-				cudaDeviceList.push_back(deviceId);
-				deviceString++;
-			}	
-		}else{
-			std::cout << "Could not load g2s_cuda.so" << '\n';
-			fprintf(stderr, "dlopen failed: %s\n", dlerror());
-		}
+	if (arg.count("-W_CUDA") && !g2s::loadQsCuda(arg, reportFile, g2s_cudaLibrary_handle,
+			NvidiaGPUAcceleratorDevice, cudaDeviceList)) {
+		if(g2s_cudaLibrary_handle) dlclose(g2s_cudaLibrary_handle);
+		return 1;
 	}
 	arg.erase("-W_CUDA");
+	#else
+	if(arg.count("-W_CUDA")){
+		fprintf(reportFile, "-W_CUDA requested but this executable was built without CUDA support.\n");
+		return 1;
+	}
 	#endif
 
 
@@ -1499,8 +1467,20 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	std::vector<unsigned> numberOfComputedVariablesPerVariable;
 	for (size_t i = 0; i < DI._types.size(); ++i)
 	{
-		if(DI._types[i]==g2s::DataImage::VariableType::Continuous)
+		if(DI._types[i]==g2s::DataImage::VariableType::Continuous){
+			if(needCrossMeasurement){
+				bool informed=false;
+				for(auto& ti : TIs){
+					for(unsigned j=i; j<ti.dataSize() && !informed; j+=ti._nbVariable)
+						informed=std::isfinite(ti._data[j]);
+				}
+				if(!informed){
+					fprintf(reportFile,"QS: no usable training values for variable %zu\n", i);
+					return 1;
+				}
+			}
 			numberOfComputedVariablesPerVariable.push_back(1);
+		}
 		if(DI._types[i]==g2s::DataImage::VariableType::Categorical){
 			std::vector<float> currentVariable;
 			for (size_t im = 0; im < TIs.size(); ++im)
@@ -1519,6 +1499,10 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 					}
 				}
 			}
+			if(currentVariable.empty()){
+				fprintf(reportFile,"QS: no informed categories for variable %zu\n", i);
+				return 1;
+			}
 			categoriesValues.push_back(currentVariable);
 			numberOfComputedVariablesPerVariable.push_back(currentVariable.size());
 		}
@@ -1527,7 +1511,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	// correct the kernel to take in account categories
 	for (int i = 0; i < kernels.size(); ++i)
 	{
-		kernels[i]=g2s::DataImage::offsetKernel4categories(kernels[i],numberOfComputedVariablesPerVariable,needCrossMeasurement);
+		kernels[i]=g2s::DataImage::offsetKernel4categories(kernels[i],numberOfComputedVariablesPerVariable);
 	}
 
 	std::vector<std::vector<conversionType> > conversionTypeVectorMainVector;
@@ -1540,6 +1524,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	for (size_t i = 0; i < TIs.size(); ++i)
 	{
 		SharedMemoryManager* smm=new SharedMemoryManager(TIs[i]._dims);
+		if(considerTiAsCircular) smm->_fftSize=smm->_srcSize; // padding changes the period
 
 		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues);
 
@@ -1558,9 +1543,8 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		#endif
 
 		int cudaDeviceNumber=cudaDeviceList.size();
-		int cudaDeviceUsed=0;
 
-		#pragma omp parallel for proc_bind(spread) num_threads(nbThreads) default(none) shared(NvidiaGPUAcceleratorDevice,cudaDeviceList, cudaDeviceUsed, computeDeviceModuleArray) firstprivate(gpuHostUnifiedMemory, withGPU, considerTiAsCircular, nbThreadsLastLevel,coefficientMatrix, smm, nbThreads, needCrossMeasurement, cudaDeviceNumber)
+		#pragma omp parallel for proc_bind(spread) num_threads(nbThreads) default(none) shared(NvidiaGPUAcceleratorDevice,cudaDeviceList, computeDeviceModuleArray) firstprivate(gpuHostUnifiedMemory, withGPU, considerTiAsCircular, nbThreadsLastLevel,coefficientMatrix, smm, nbThreads, needCrossMeasurement, cudaDeviceNumber)
 		for (unsigned int i = 0; i < nbThreads; ++i)
 		{
 			//#pragma omp critical (createDevices)
@@ -1575,12 +1559,10 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 				}
 				#endif
 				#ifdef WITH_CUDA
-				int localDeviceId=INT_MAX;
-				#pragma omp atomic capture
-				localDeviceId = cudaDeviceUsed++;
+				const int localDeviceId=i; // stable across TIs, including hybrid runs
 				if(!deviceCreated && localDeviceId<cudaDeviceNumber){
 					AcceleratorDevice* singleCudaThread=NvidiaGPUAcceleratorDevice(cudaDeviceList[localDeviceId], smm, coefficientMatrix, nbThreadsLastLevel, needCrossMeasurement, considerTiAsCircular);
-					singleCudaThread->setTrueMismatch(true);
+					singleCudaThread->setTrueMismatch(false); // same raw score as CPU, constants cancel
 					computeDeviceModuleArray[i].push_back(singleCudaThread);
 					deviceCreated=true;
 
@@ -2193,15 +2175,16 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		saveThread=std::thread(autoSaveFunction, std::ref(id), std::ref(DI), std::ref(computationIsDone), interval, uniqueID, usePaddedDomain, spatialPadding, outputDims);
 	}
 
+	bool matched=true;
 	switch (st){
 	case fullSim:
 		fprintf(reportFile, "%s\n", "full sim");
-		simulationFull(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
+		matched=simulationFull(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
 			(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors,(!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
 		break;
 	case vectorSim:
 		fprintf(reportFile, "%s\n", "vector sim");
-		simulation(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
+		matched=simulation(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
 			(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors, (!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, maxNK, withPathOptim, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
 		break;
 	case augmentedDimSim:
@@ -2232,7 +2215,8 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n", time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n", time);
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)time));
-	g2s::reporting::markFinished(reportFile, time);
+	if(matched) g2s::reporting::markFinished(reportFile, time);
+	else g2s::reporting::recordError(reportFile, "QS: no valid candidate for the pattern after masking");
 
 	// free memory
 
@@ -2257,7 +2241,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		saveThread.join();
 	}
 
-	if(usePaddedDomain){
+	if(matched && usePaddedDomain){
 		g2s::DataImage croppedId=qs_padding_utils::cropDataImageCenter(id,spatialPadding,outputDims);
 		g2s::DataImage croppedDI=qs_padding_utils::cropDataImageCenter(DI,spatialPadding,outputDims);
 		// to remove later
@@ -2274,7 +2258,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, croppedDI);
 		g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), croppedId);
 		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), croppedDI);
-	}else{
+	}else if(matched){
 		// to remove later
 		id.write(outputIndexFilename);
 		DI.write(outputFilename);
@@ -2332,7 +2316,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	distributedContext.reset();
 #endif
 
-	return 0;
+	return matched ? 0 : 1;
 }
 
 #ifndef G2S_QS_NO_MAIN

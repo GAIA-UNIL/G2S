@@ -32,11 +32,9 @@
 #ifdef WITH_OPENCL
 #include "OpenCLGPUDevice.hpp"
 #endif
-// #ifdef WITH_CUDA
-// 	#include <cuda_runtime.h>
-// 	#include "NvidiaGPUAcceleratorDevice.hpp"
-// #endif // WITH_CUDA
-#include <dlfcn.h>
+#ifdef WITH_CUDA
+#include "qsCuda.hpp"
+#endif
 
 
 #include "CPUThreadAcceleratorDevice.hpp"
@@ -358,7 +356,6 @@ int main(int argc, char const *argv[]) {
 	}
 	arg.erase("-W_GPU");
 
-	bool withCUDA=false;
 	std::vector<int> cudaDeviceList;
 
 	typedef AcceleratorDevice* (*c_NvidiaGPUAcceleratorDevice_t)(int , SharedMemoryManager*, std::vector<g2s::OperationMatrix>, unsigned int, bool , bool );
@@ -367,43 +364,17 @@ int main(int argc, char const *argv[]) {
 	#ifdef WITH_CUDA
 	void* g2s_cudaLibrary_handle=nullptr;
 
-	if ((arg.count("-W_CUDA") >= 1))
-	{
-		g2s_cudaLibrary_handle = dlopen("./g2s_cuda.so", RTLD_LAZY);
-		if(g2s_cudaLibrary_handle){
-			withCUDA=true;
-			typedef void (*g2s_cudaGetDeviceCount_t)(int *);
-			g2s_cudaGetDeviceCount_t g2s_cudaGetDeviceCount = reinterpret_cast<g2s_cudaGetDeviceCount_t>(dlsym(g2s_cudaLibrary_handle, "g2s_cudaGetDeviceCount"));
-			if(!g2s_cudaGetDeviceCount){
-				fprintf(reportFile, "could not load g2s_cudaGetDeviceCount\n");
-				withCUDA=false;
-			}
-
-			NvidiaGPUAcceleratorDevice = reinterpret_cast<c_NvidiaGPUAcceleratorDevice_t>(dlsym(g2s_cudaLibrary_handle, "c_NvidiaGPUAcceleratorDevice"));
-			if(!NvidiaGPUAcceleratorDevice){
-				fprintf(reportFile, "could not load NvidiaGPUAcceleratorDevice\n");
-				withCUDA=false;
-			}
-
-			int cudaDeviceAvailable=0;
-			if(g2s_cudaGetDeviceCount){
-				g2s_cudaGetDeviceCount(&cudaDeviceAvailable);
-			}
-			std::multimap<std::string, std::string>::iterator deviceString=arg.lower_bound("-W_CUDA");
-			if(deviceString==arg.upper_bound("-W_CUDA")){
-				for (int i = 0; i < cudaDeviceAvailable; ++i)
-				{
-					cudaDeviceList.push_back(i);
-				}
-			}
-			while(deviceString!=arg.upper_bound("-W_CUDA")){
-				int deviceId=atoi((deviceString->second).c_str());
-				cudaDeviceList.push_back(deviceId);
-				deviceString++;
-			}	
-		}
+	if (arg.count("-W_CUDA") && !g2s::loadQsCuda(arg, reportFile, g2s_cudaLibrary_handle,
+			NvidiaGPUAcceleratorDevice, cudaDeviceList)) {
+		if(g2s_cudaLibrary_handle) dlclose(g2s_cudaLibrary_handle);
+		return 1;
 	}
 	arg.erase("-W_CUDA");
+	#else
+	if(arg.count("-W_CUDA")){
+		fprintf(reportFile, "-W_CUDA requested but this executable was built without CUDA support.\n");
+		return 1;
+	}
 	#endif
 
 	// print all ignored parameters
@@ -557,6 +528,10 @@ int main(int argc, char const *argv[]) {
 					}
 				}
 			}
+			if(currentVariable.empty()){
+				fprintf(reportFile,"QS: no informed categories for variable %zu\n", i);
+				return 1;
+			}
 			categoriesValues.push_back(currentVariable);
 			numberOfComputedVariablesPerVariable.push_back(currentVariable.size());
 		}
@@ -578,6 +553,7 @@ int main(int argc, char const *argv[]) {
 	for (size_t i = 0; i < TIs.size(); ++i)
 	{
 		SharedMemoryManager* smm=new SharedMemoryManager(TIs[i]._dims);
+		if(considerTiAsCircular) smm->_fftSize=smm->_srcSize; // padding changes the period
 
 		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues);
 
@@ -596,9 +572,8 @@ int main(int argc, char const *argv[]) {
 		#endif
 
 		int cudaDeviceNumber=cudaDeviceList.size();
-		int cudaDeviceUsed=0;
 
-		#pragma omp parallel for proc_bind(spread) num_threads(nbThreads) default(none) shared(NvidiaGPUAcceleratorDevice,cudaDeviceList, cudaDeviceUsed, computeDeviceModuleArray) firstprivate(gpuHostUnifiedMemory, withGPU, considerTiAsCircular, nbThreadsLastLevel,coefficientMatrix, smm, nbThreads, needCrossMeasurement, cudaDeviceNumber)
+		#pragma omp parallel for proc_bind(spread) num_threads(nbThreads) default(none) shared(NvidiaGPUAcceleratorDevice,cudaDeviceList, computeDeviceModuleArray) firstprivate(gpuHostUnifiedMemory, withGPU, considerTiAsCircular, nbThreadsLastLevel,coefficientMatrix, smm, nbThreads, needCrossMeasurement, cudaDeviceNumber)
 		for (unsigned int i = 0; i < nbThreads; ++i)
 		{
 			//#pragma omp critical (createDevices)
@@ -613,12 +588,10 @@ int main(int argc, char const *argv[]) {
 				}
 				#endif
 				#ifdef WITH_CUDA
-				int localDeviceId=INT_MAX;
-				#pragma omp atomic capture
-				localDeviceId = cudaDeviceUsed++;
+				const int localDeviceId=i; // stable across TIs, including hybrid runs
 				if(!deviceCreated && localDeviceId<cudaDeviceNumber){
 					AcceleratorDevice* singleCudaThread=NvidiaGPUAcceleratorDevice(cudaDeviceList[localDeviceId], smm, coefficientMatrix, nbThreadsLastLevel, needCrossMeasurement, considerTiAsCircular);
-					singleCudaThread->setTrueMismatch(true);
+					singleCudaThread->setTrueMismatch(false); // same raw score as CPU, constants cancel
 					computeDeviceModuleArray[i].push_back(singleCudaThread);
 					deviceCreated=true;
 
