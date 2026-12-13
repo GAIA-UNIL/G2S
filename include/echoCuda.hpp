@@ -21,5 +21,8 @@ struct EchoCudaRequest {
 	unsigned length,neighbors,seed;
 	float k;
 	const float* seeds;
+	unsigned hardCount,adaptiveCount;
+	double adaptiveThreshold;
+	unsigned* adaptiveEvents;
 };
-extern "C" int g2s_echo_cuda_v2(const EchoCudaRequest* request,char* error,size_t capacity);
+extern "C" int g2s_echo_cuda_v3(const EchoCudaRequest* request,char* error,size_t capacity);

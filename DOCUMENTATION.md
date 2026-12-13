@@ -143,6 +143,8 @@ Use one fully informed, finite training image (TI) and one destination image (DI
 | `-n` | 32 | Maximum number of informed neighbors, nearest first |
 | `-M` | 8 | Number of ranked TI locations retained per cell |
 | `-R` | 8 | Extra random TI proposals per nonempty propagated set |
+| `-R-adaptive` | 0 | Up to 32 additional random draws when the best ordinary candidate scores above the threshold |
+| `-adaptive-threshold` | 0 | Finite nonnegative score threshold. Requires a positive `-R-adaptive` |
 | `-k` | 1.5 | Select zero-based rank `floor(U * k)` for uniform U in [0, 1), capped at the last available rank |
 | `-s`, `-j` | clock seed, 1 worker | Fixed seed for repeatability and G2S worker count. Fractional job values scale the available OpenMP threads |
 | `-sp`, `-wPO` | shuffled, off | Optional DI-sized priorities in ascending order, with negative infinity masking unknown cells. The flag enables common dependency ordering |
@@ -155,7 +157,24 @@ Use one fully informed, finite training image (TI) and one destination image (DI
 
 `src/es.cpp` prepares the path, seeds and offsets. `simulation()` in `include/simulation.hpp` schedules workers, collects earlier informed neighbors, waits for dependencies and writes both outputs. `EchoSamplingModule` in `include/echoSampling.hpp` maintains a list for each cell. It initializes hard-data lists once and requests the empty-neighborhood callback to seed lists even at the first unconditional draw. An earlier cell's list is complete when the driver publishes its value.
 
-For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. Candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
+For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. CPU candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
+
+The optional adaptive search uses the best score after the ordinary proposals.
+For uniform weights and zero penalty this is the mismatch fraction for categories
+or the mean squared error for continuous values. On CPU, any configured weighting
+and coherence penalty contribute to the score. For example, `-R-adaptive 16
+-adaptive-threshold 0.25` adds 16 draws if **more than** a quarter of equally
+weighted categorical neighbors disagree. Duplicate centers occupy only one
+rank. Empty events, hard-data initialization and exhaustive fallback skip
+the extra search. The report field `adaptive_events` counts cells triggering it.
+
+For a fixed build and seed, the usual proposal streams are per cell. Additional
+draws use Philox keyed by seed with counters for the cell, proposal, coordinate
+and rejection attempt. They leave the default random streams intact. Both
+backends resolve equal scores by a seeded permutation of the source index and
+then by index. They accumulate continuous distances in neighbor order with
+floating-point contraction disabled. Repeatability checks target a fixed
+machine and build. C++ distributions can vary between standard libraries.
 
 With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
 
@@ -166,12 +185,13 @@ or newer, run `make -C build es-cuda`. The default CUDA architecture is
 `sm_80`. Set `ES_CUDA_ARCH=sm_120` for a native Blackwell build on TW.
 Keep `g2s_es_cuda.so` beside `es`. The worker loads it only for CUDA requests.
 The C++ install target copies it when present. Rebuild and install both
-files together when upgrading from the 2D-only plugin. The 3D interface
-uses `g2s_echo_cuda_v2` and rejects older plugins.
+files together. The conditioning interface uses `g2s_echo_cuda_v3` and
+rejects older plugins.
 
 ```python
 # ti is a finite 3D float32 array in (z, y, x) order. Use [0] for continuous data.
 di = np.full((64, 96, 128), np.nan, np.float32)
+di[5, 6, 7] = ti[0, 0, 0]  # Omit this assignment for an unconditional run.
 result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
              "-s", 731, "-j", 8, "-W_CUDA", 0)
 ```
@@ -183,32 +203,41 @@ visible device zero selected when no device is specified. Omit both
 options for the CPU backend. Invalid devices, unsupported configurations
 and a missing plugin produce errors.
 
-CUDA supports unconditional 2D images and 3D volumes with a random path,
-uniform weights, zero penalty, `-n` up to 32, `-M 8`, `-R 8` and the default
-proposal scheme. Use 2D arrays for both inputs to simulate an image.
-The GPU checks all coordinates before shifting a source across rows or
-slices. When the TI cannot contain the full event, both backends stop
-at the first infeasible lag in nearest-first order. Use the CPU for
-conditioning data, custom paths and weighted kernels.
+CUDA supports conditional and unconditional 2D images and 3D volumes with
+a random path, uniform weights, zero penalty, `-n` up to 32, `-M 8`, `-R 8`
+and optional adaptive proposals. The CPU also accepts custom paths, weighted
+kernels, value proposals and alternative source tables. Both backends stop
+at the first infeasible lag when the TI is too small for the entire event.
 
-The training grid may contain at most 2³¹ − 1 cells and the destination at most
-134,217,727 cells. Allow roughly 300 bytes of GPU memory per destination
-cell for the dependency graph and work buffers, plus the training image
-and CUDA runtime. The maximum usable size also depends on available memory.
+The GPU keeps finite destination values unchanged. A hard cell used by a
+simulation starts with its center and up to `n - 1` other fixed neighbors.
+The block searches the full feasible TI box for its initial list. Hard
+cells are independent of one another's lists and consume no path draws.
+A fully conditioned destination requires no GPU launch.
 
-The GPU groups cells by their dependencies in the original shuffled path.
-Each group finishes before the next one starts. This ordering is automatic
-with or without `-wPO`. The host uses `-j` workers for proposal draws.
-Categorical scoring counts mismatches and continuous scoring uses double
-precision squared errors. Both backends use the same G2S output writer
-and return `simulation` and `indexmap`.
+TI and DI sizes are limited to 2³¹ − 1 and 134,217,727 cells respectively.
+The GPU groups cells by their dependencies in the original shuffled path,
+with or without `-wPO`. Each group finishes before the next starts. The host
+uses `-j` workers for ordinary proposal draws. The GPU reconstructs ordered
+neighbors from ranks and lags. Graph construction keeps only the reverse
+edges, at four bytes per edge. A cell needs a candidate slot only if a later
+cell uses its list. That slot is reusable after the last reader's level.
+The report gives `list_slots`, `list_bytes` (32 bytes per slot) and
+`slot_map_bytes` (four bytes per DI cell). A long-lived list can span many
+levels. Graph construction and sampling also use full-grid buffers, so
+these counters alone do not measure total GPU memory.
 
-Run `python3 test/echo_sampling/check_cuda.py -v` against a running server
-with the plugin installed. Set `G2S_TEST_CUDA_DEVICE` to a GPU UUID to
-exercise UUID selection. The checks compare both output arrays with the
-CPU for continuous and categorical images and volumes, including vertical
-propagation and thin grids. They also use visible device zero. Set
-`CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
+With the plugin installed, run the following against a running server.
+The checks cover conditioning, thin grids, alternative block sizes, adaptive
+thresholds and replay of both output arrays. Set `G2S_TEST_CUDA_DEVICE` to a
+GPU UUID to exercise UUID selection. The checks also use visible device zero.
+Set `CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
+
+```bash
+for test in cuda conditioning adaptive determinism; do
+    python3 "test/echo_sampling/check_${test}.py" -v || exit 1
+done
+```
 
 ## Native Direct Sampling
 

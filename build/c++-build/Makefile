@@ -96,9 +96,13 @@ ES_CUDA_ARCH ?= sm_80
 .PHONY: es-cuda
 es-cuda: es g2s_es_cuda.so
 
-g2s_es_cuda.so: $(SRCS)/echoCuda.cu ../../include/echoCuda.hpp ../../include/qsCuda.hpp Makefile
+g2s_es_cuda.so: $(SRCS)/echoCuda.cu ../../include/echoCuda.hpp ../../include/echoDeterminism.hpp ../../include/qsCuda.hpp Makefile
 	$(NVCC) -ccbin=$(CXX) -O3 -std=c++17 -arch=$(ES_CUDA_ARCH) --fmad=false -shared \
 		-Xcompiler=-fPIC,-fopenmp $(INC) -o $@ $<
+
+# Keep continuous distance accumulation in step with CUDA --fmad=false.
+es.o: CXXFLAGS += -ffp-contract=off
+es.o: ../../include/echoDeterminism.hpp
 
 es: es.o DataImage.o
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS) $(LDFLAGS_NO_SERVER_ONLY)

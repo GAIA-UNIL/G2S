@@ -113,7 +113,7 @@ void runCuda(const EchoCudaRequest& job) {
 	auto closePlugin=[](void* handle) { dlclose(handle); };
 	std::unique_ptr<void,decltype(closePlugin)> handle(dlopen(plugin.c_str(),RTLD_NOW|RTLD_LOCAL),closePlugin);
 	if(!handle) throw std::runtime_error(std::string("Build ES with make -C build es-cuda. ")+dlerror());
-	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v2)>(dlsym(handle.get(),"g2s_echo_cuda_v2"));
+	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v3)>(dlsym(handle.get(),"g2s_echo_cuda_v3"));
 	if(!launch) throw std::runtime_error("Incompatible g2s_es_cuda.so. Rebuild the worker and plugin with make -C build es-cuda.");
 	char error[512]={};
 	if(launch(&job,error,sizeof(error))) throw std::runtime_error(error);
@@ -138,6 +138,11 @@ void run(Args& args,FILE* report,jobIdType id) {
 	p.neighbors=integer(args,"-n",32,1);
 	p.listSize=integer(args,"-M",8,1,65535);
 	p.randomCount=integer(args,"-R",8);
+	p.adaptiveCount=integer(args,"-R-adaptive",0,0,32);
+	if(!p.adaptiveCount && args.count("-adaptive-threshold"))
+		throw std::invalid_argument("-adaptive-threshold requires a positive -R-adaptive");
+	p.adaptiveThreshold=number(option(args,"-adaptive-threshold","0"),"-adaptive-threshold",
+	                           0,std::numeric_limits<double>::max());
 	p.k=number(option(args,"-k","1.5"),"-k",1,65535);
 	p.alpha=number(option(args,"-alpha","0"),"-alpha",0,80);
 	p.earlyCount=integer(args,"-R-early",p.randomCount);
@@ -220,12 +225,12 @@ void run(Args& args,FILE* report,jobIdType id) {
 			path.push_back(i);
 		}
 	}
-	if(cudaBlock && (hard || !sp.isEmpty() || !kernels.empty() || !table.isEmpty()
+	if(cudaBlock && (!sp.isEmpty() || !kernels.empty() || !table.isEmpty()
 	                 || p.neighbors>32 || p.listSize!=8 || p.randomCount!=8 || p.earlyCount!=8
 	                 || p.valueCount || p.alpha || p.penalty!=std::vector<float>{0.f}
 	                 || ti.dataSize()>INT_MAX || di.dataSize()>UINT_MAX/32))
-		throw std::invalid_argument("CUDA ES requires unconditional 2D or 3D, random path, uniform weights, "
-		                            "n<=32, M=R=8, zero penalty, default proposals, "
+		throw std::invalid_argument("CUDA ES requires a random path and uniform weights, "
+		                            "n<=32, M=R=8, zero penalty, no table or value proposals, "
 		                            "and 32-bit cell and edge indices");
 	std::mt19937 generator(p.seed);
 	if(sp.isEmpty()) std::shuffle(path.begin(),path.end(),generator);
@@ -245,6 +250,15 @@ void run(Args& args,FILE* report,jobIdType id) {
 	g2s::reporting::logParameter(report,"list_size",std::to_string(p.listSize));
 	g2s::reporting::logParameter(report,"random_candidates",std::to_string(p.randomCount));
 	g2s::reporting::logParameter(report,"simulation_path_size",std::to_string(path.size()));
+	g2s::reporting::logParameter(report,"hard_data",std::to_string(hard));
+	unsigned adaptiveEvents=0;
+	if(p.adaptiveCount) {
+		g2s::reporting::logParameter(report,"adaptive_candidates",std::to_string(p.adaptiveCount));
+		std::ostringstream threshold;
+		threshold.precision(std::numeric_limits<double>::max_digits10);
+		threshold<<p.adaptiveThreshold;
+		g2s::reporting::logParameter(report,"adaptive_threshold",threshold.str());
+	}
 	const auto begin=std::chrono::steady_clock::now();
 	if(!path.empty()) {
 		Image* kernel=kernels.empty() ? nullptr : &kernels[0];
@@ -270,18 +284,20 @@ void run(Args& args,FILE* report,jobIdType id) {
 			runCuda({report,device.c_str(),cudaBlock,threads,grid(ti),grid(di),
 			         ti._types[0]==Image::Categorical,
 			         ti._data,di._data,sources,ranks.data(),lags.data(),unsigned(lags.size()),
-			         neighbors,p.seed,p.k,seeds.data()});
+			         p.neighbors,p.seed,p.k,seeds.data(),hard,p.adaptiveCount,p.adaptiveThreshold,&adaptiveEvents});
 		}else{
 			EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
 			                           kernel,table.isEmpty() ? nullptr : &table);
 			simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
 			           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
 			           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+			if(p.adaptiveCount) adaptiveEvents=sampler.adaptiveEvents();
 		}
 	}
 	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
 	fprintf(report,"computation time: %.0f ms\n",ms);
 	g2s::reporting::recordMetric(report,"duration_ms",std::to_string(ms));
+	if(p.adaptiveCount) g2s::reporting::logParameter(report,"adaptive_events",std::to_string(adaptiveEvents));
 	g2s::reporting::writeOutput(report,id,1,"simulation",di,out);
 	g2s::reporting::writeOutput(report,id,2,"indexmap",indexMap,indexOut);
 	g2s::reporting::markFinished(report,ms);
@@ -294,7 +310,8 @@ int main(int argc,char const* argv[]) {
 		printf("Echo Sampling (es) -ti TI -di DI [-dt 0|1] [-n 32] [-M 8] [-R 8] [-k 1.5] [-s seed] [-j jobs] [-wPO]\n"
 		       "  [-sp path] [-rmax radius | -ki kernel] [-alpha 0] [-penalty 0] [-kcoh table]\n"
 		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n"
-		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for unconditional 2D or 3D with uniform weights\n");
+		       "  [-R-adaptive 0..32] [-adaptive-threshold score]  Add proposals above the score threshold\n"
+		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for 2D or 3D with uniform weights\n");
 		return 0;
 	}
 	FILE* report=stderr;

@@ -6,10 +6,10 @@ import numpy as np
 from g2s import g2s
 
 
-def simulate(ti, di, *args, algorithm="es", jobs=1, categorical=False):
+def simulate(ti, di, *args, algorithm="es", jobs=1, categorical=False, seed=731):
     return g2s("-sa", "127.0.0.1", "-p", int(os.environ.get("G2S_TEST_PORT", "8128")),
                "-a", algorithm, "-ti", ti, "-di", di, "-dt", [int(categorical)],
-               "-s", 731, "-j", jobs, "-silent", *args)
+               "-s", seed, "-j", jobs, "-silent", *args)
 
 
 class EchoSampling(unittest.TestCase):

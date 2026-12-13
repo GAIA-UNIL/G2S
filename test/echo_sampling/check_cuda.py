@@ -52,11 +52,10 @@ class EchoCuda(unittest.TestCase):
             simulate(ti, di, "-W_CUDA", "invalid-device")
         with self.assertRaisesRegex(Exception, "32 or 128"):
             simulate(ti, di, "-es-cuda", 64)
-        with self.assertRaisesRegex(Exception, "unconditional 2D or 3D"):
+        with self.assertRaisesRegex(Exception, "random path and uniform weights"):
             simulate(ti, di, "-W_CUDA", 0, "-alpha", 1)
-        di.flat[0] = ti.flat[0]
-        with self.assertRaisesRegex(Exception, "unconditional 2D or 3D"):
-            simulate(ti, di, "-W_CUDA", 0)
+        with self.assertRaisesRegex(Exception, "random path and uniform weights"):
+            simulate(ti, di, "-W_CUDA", 0, "-M", 4)
 
 
 if __name__ == "__main__":

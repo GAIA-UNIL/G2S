@@ -14,12 +14,14 @@
 #include <stdexcept>
 #include <vector>
 #include "DataImage.hpp"
+#include "echoDeterminism.hpp"
 class ComputeDeviceModule;
 #include "samplingModule.hpp"
 
 struct EchoParameters {
 	unsigned neighbors=32, listSize=8, randomCount=8;
-	unsigned earlyCount=0, valueCount=0;
+	unsigned earlyCount=0, valueCount=0, adaptiveCount=0;
+	double adaptiveThreshold=0.;
 	float k=1.5f, alpha=0.f, earlyFraction=0.f, valueTolerance=0.f;
 	std::vector<float> penalty{0.f};
 	unsigned seed=0;
@@ -78,8 +80,7 @@ class EchoSamplingModule final: public SamplingModule {
 		uint32_t tie;
 		unsigned index;
 		bool operator<(const Candidate& other) const {
-			if(distance!=other.distance) return distance<other.distance;
-			return tie!=other.tie ? tie<other.tie : index<other.index;
+			return g2s::es::before(distance,tie,index,other.distance,other.tie,other.index);
 		}
 	};
 	struct alignas(64) Worker {
@@ -87,6 +88,7 @@ class EchoSamplingModule final: public SamplingModule {
 		std::vector<unsigned> candidates;
 		std::vector<Candidate> best;
 		std::vector<unsigned> coherent;
+		unsigned adaptiveEvents=0;
 	};
 
 	const EchoParameters params;
@@ -103,10 +105,6 @@ class EchoSamplingModule final: public SamplingModule {
 	static SampleContext& threadSampleContext() {
 		static thread_local SampleContext context;
 		return context;
-	}
-	static uint32_t mix(uint32_t x) {
-		x^=x>>16; x*=0x7feb352dU; x^=x>>15; x*=0x846ca68bU; x^=x>>16;
-		return x;
 	}
 	static unsigned draw(std::mt19937& rng,unsigned size) {
 		return std::uniform_int_distribution<unsigned>(0,size-1)(rng);
@@ -157,8 +155,8 @@ class EchoSamplingModule final: public SamplingModule {
 		const float* center=ti._data+p;
 		for(const auto& v:e.neighbors) {
 			const float x=center[v.offset];
-			const double delta=double(x)-v.observed;
-			score+=v.weight*(categorical ? float(x!=v.observed) : delta*delta);
+			if(categorical) score+=v.weight*float(x!=v.observed);
+			else score=g2s::es::accumulateSquared(score,v.weight,x,v.observed);
 			if(score>limit) break;
 		}
 		return score;
@@ -166,7 +164,7 @@ class EchoSamplingModule final: public SamplingModule {
 	void rank(Worker& w,unsigned p,uint32_t salt,float penalty) const {
 		auto& best=w.best;
 		const double limit=best.size()==params.listSize ? best.back().distance : std::numeric_limits<double>::infinity();
-		const Candidate c{distance(w.event,p,limit,penalty),mix(p^salt),p};
+		const Candidate c{distance(w.event,p,limit,penalty),g2s::es::mix(p^salt),p};
 		if(best.size()==params.listSize && !(c<best.back())) return;
 		if(best.size()==params.listSize) best.pop_back();
 		best.insert(std::lower_bound(best.begin(),best.end(),c),c);
@@ -199,7 +197,7 @@ class EchoSamplingModule final: public SamplingModule {
 			}
 			normalize(w.event);
 			w.best.clear();
-			bootstrap(w,mix(cell^params.seed));
+			bootstrap(w,g2s::es::mix(cell^params.seed));
 			save(cell,w);
 		}
 	}
@@ -269,6 +267,12 @@ public:
 		if(hardCount) initHardData(di,offsets);
 	}
 
+	unsigned adaptiveEvents() const {
+		unsigned total=0;
+		for(const auto& w:workers) total+=w.adaptiveEvents;
+		return total;
+	}
+
 	bool useRawNeighborValues() const override { return true; }
 	bool strictInformedNeighbors() const override { return true; }
 	bool sampleEmptyNeighborhood() const override { return true; }
@@ -282,7 +286,7 @@ public:
 		const auto& ctx=threadSampleContext();
 		const unsigned cell=ctx.currentCell;
 		// Independent of OpenMP team size and scheduling order.
-		std::mt19937 rng(mix(ctx.globalSeed^mix(cell)));
+		std::mt19937 rng(g2s::es::cellSeed(ctx.globalSeed,cell));
 		reset(w.event);
 		const auto origin=destination.coordinates(cell);
 		for(size_t i=0;i<lags.size();++i) {
@@ -310,13 +314,37 @@ public:
 				for(const auto& v:w.event.neighbors)
 					if(sources[v.cell]!=missing) w.coherent.push_back(source.shift(sources[v.cell],v.h));
 			}
-			for(unsigned p:w.candidates) {
+			auto consider=[&](unsigned p) {
 				const auto reuse=std::count(w.coherent.begin(),w.coherent.end(),p);
 				rank(w,p,salt,lambda*float(reuse)/w.event.neighbors.size());
+			};
+			for(unsigned p:w.candidates) consider(p);
+			if(params.adaptiveCount) {
+				// Canonicalize the uniform categorical score at the threshold:
+				// the GPU ranks by integer mismatch count, the CPU sums weights.
+				double score=w.best.front().distance;
+				if(categorical && !_kernel && params.alpha==0.f && lambda==0.f) {
+					const double n=double(w.event.neighbors.size());
+					score=std::round(score*n)/n;
+				}
+				if(score>params.adaptiveThreshold) {
+					++w.adaptiveEvents;
+					for(unsigned i=0;i<params.adaptiveCount;++i) {
+						Point q;
+						for(unsigned d=0;d<3;++d) {
+							const auto& e=w.event;
+							q[d]=e.lo[d]+int(g2s::es::adaptiveDraw(params.seed,cell,i,d,e.hi[d]-e.lo[d]+1));
+						}
+						const unsigned p=source.index(q);
+						// Only a candidate still in the top M could enter twice.
+						if(std::none_of(w.best.begin(),w.best.end(),[&](const Candidate& c){return c.index==p;}))
+							consider(p);
+					}
+				}
 			}
 		}
 		save(cell,w);
-		const size_t j=std::min(size_t(localSeed*params.k),w.best.size()-1);
+		const auto j=g2s::es::selectedRank(localSeed,params.k,unsigned(w.best.size()));
 		return {0,w.best[j].index};
 	}
 
