@@ -2,8 +2,8 @@
 #pragma once
 #include <cstdio>
 
-struct EchoCudaGrid { int width, height; };
-struct EchoCudaLag { int x,y; };
+struct EchoCudaGrid { int width, height, depth; };
+struct EchoCudaLag { int x,y,z; };
 
 // Version the plugin entry point. Keep C++ containers, exceptions and CUDA
 // types on their respective sides of the boundary.
@@ -22,4 +22,4 @@ struct EchoCudaRequest {
 	float k;
 	const float* seeds;
 };
-extern "C" int g2s_echo_cuda_v1(const EchoCudaRequest* request,char* error,size_t capacity);
+extern "C" int g2s_echo_cuda_v2(const EchoCudaRequest* request,char* error,size_t capacity);

@@ -113,8 +113,8 @@ void runCuda(const EchoCudaRequest& job) {
 	auto closePlugin=[](void* handle) { dlclose(handle); };
 	std::unique_ptr<void,decltype(closePlugin)> handle(dlopen(plugin.c_str(),RTLD_NOW|RTLD_LOCAL),closePlugin);
 	if(!handle) throw std::runtime_error(std::string("Build ES with make -C build es-cuda. ")+dlerror());
-	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v1)>(dlsym(handle.get(),"g2s_echo_cuda_v1"));
-	if(!launch) throw std::runtime_error("Incompatible g2s_es_cuda.so");
+	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v2)>(dlsym(handle.get(),"g2s_echo_cuda_v2"));
+	if(!launch) throw std::runtime_error("Incompatible g2s_es_cuda.so. Rebuild the worker and plugin with make -C build es-cuda.");
 	char error[512]={};
 	if(launch(&job,error,sizeof(error))) throw std::runtime_error(error);
 #else
@@ -220,13 +220,12 @@ void run(Args& args,FILE* report,jobIdType id) {
 			path.push_back(i);
 		}
 	}
-	if(cudaBlock && (dims!=2 || hard || !sp.isEmpty() || !kernels.empty() || !table.isEmpty()
+	if(cudaBlock && (hard || !sp.isEmpty() || !kernels.empty() || !table.isEmpty()
 	                 || p.neighbors>32 || p.listSize!=8 || p.randomCount!=8 || p.earlyCount!=8
 	                 || p.valueCount || p.alpha || p.penalty!=std::vector<float>{0.f}
-	                 || 2u*radius>=std::min(ti._dims[0],ti._dims[1])
 	                 || ti.dataSize()>INT_MAX || di.dataSize()>UINT_MAX/32))
-		throw std::invalid_argument("CUDA ES requires unconditional 2D, random path, uniform weights, "
-		                            "n<=32, M=R=8, zero penalty, default proposals, 2*rmax<min(TI), "
+		throw std::invalid_argument("CUDA ES requires unconditional 2D or 3D, random path, uniform weights, "
+		                            "n<=32, M=R=8, zero penalty, default proposals, "
 		                            "and 32-bit cell and edge indices");
 	std::mt19937 generator(p.seed);
 	if(sp.isEmpty()) std::shuffle(path.begin(),path.end(),generator);
@@ -260,12 +259,16 @@ void run(Args& args,FILE* report,jobIdType id) {
 			g2s::reporting::logParameter(report,"cuda_block",std::to_string(cudaBlock));
 			std::vector<EchoCudaLag> lags;
 			lags.reserve(offsets.front().size());
-			for(const auto& h:offsets.front()) lags.push_back({h[0],h[1]});
+			for(const auto& h:offsets.front()) lags.push_back({h[0],h[1],dims==3 ? h[2] : 0});
+			auto grid=[](const Image& image) {
+				const auto& d=image._dims;
+				return EchoCudaGrid{int(d[0]),int(d[1]),d.size()==3 ? int(d[2]) : 1};
+			};
 			// Path index width is configurable in G2S. The CUDA graph uses
 			// unsigned indices and the guard above bounds every cell rank.
 			std::vector<unsigned> ranks(posterior.begin(),posterior.end());
-			runCuda({report,device.c_str(),cudaBlock,threads,{int(ti._dims[0]),int(ti._dims[1])},
-			         {int(di._dims[0]),int(di._dims[1])},ti._types[0]==Image::Categorical,
+			runCuda({report,device.c_str(),cudaBlock,threads,grid(ti),grid(di),
+			         ti._types[0]==Image::Categorical,
 			         ti._data,di._data,sources,ranks.data(),lags.data(),unsigned(lags.size()),
 			         neighbors,p.seed,p.k,seeds.data()});
 		}else{
@@ -291,7 +294,7 @@ int main(int argc,char const* argv[]) {
 		printf("Echo Sampling (es) -ti TI -di DI [-dt 0|1] [-n 32] [-M 8] [-R 8] [-k 1.5] [-s seed] [-j jobs] [-wPO]\n"
 		       "  [-sp path] [-rmax radius | -ki kernel] [-alpha 0] [-penalty 0] [-kcoh table]\n"
 		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n"
-		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for unconditional 2D with uniform weights\n");
+		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for unconditional 2D or 3D with uniform weights\n");
 		return 0;
 	}
 	FILE* report=stderr;

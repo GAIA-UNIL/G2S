@@ -165,11 +165,13 @@ On Linux with NVCC, C++17, OpenMP and a GPU of compute capability 8.0
 or newer, run `make -C build es-cuda`. The default CUDA architecture is
 `sm_80`. Set `ES_CUDA_ARCH=sm_120` for a native Blackwell build on TW.
 Keep `g2s_es_cuda.so` beside `es`. The worker loads it only for CUDA requests.
-The C++ install target copies it when present.
+The C++ install target copies it when present. Rebuild and install both
+files together when upgrading from the 2D-only plugin. The 3D interface
+uses `g2s_echo_cuda_v2` and rejects older plugins.
 
 ```python
-# ti is a finite 2D float32 array. Use [0] for continuous data.
-di = np.full((1000, 1000), np.nan, np.float32)
+# ti is a finite 3D float32 array in (z, y, x) order. Use [0] for continuous data.
+di = np.full((64, 96, 128), np.nan, np.float32)
 result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
              "-s", 731, "-j", 8, "-W_CUDA", 0)
 ```
@@ -181,10 +183,15 @@ visible device zero selected when no device is specified. Omit both
 options for the CPU backend. Invalid devices, unsupported configurations
 and a missing plugin produce errors.
 
-CUDA supports unconditional 2D images with a random path, uniform weights,
-zero penalty, `-n` up to 32, `-M 8`, `-R 8`, and the default proposal scheme.
-Twice the search radius must be smaller than each TI dimension. The training
-grid may contain at most 2³¹ − 1 cells and the destination at most
+CUDA supports unconditional 2D images and 3D volumes with a random path,
+uniform weights, zero penalty, `-n` up to 32, `-M 8`, `-R 8` and the default
+proposal scheme. Use 2D arrays for both inputs to simulate an image.
+The GPU checks all coordinates before shifting a source across rows or
+slices. When the TI cannot contain the full event, both backends stop
+at the first infeasible lag in nearest-first order. Use the CPU for
+conditioning data, custom paths and weighted kernels.
+
+The training grid may contain at most 2³¹ − 1 cells and the destination at most
 134,217,727 cells. Allow roughly 300 bytes of GPU memory per destination
 cell for the dependency graph and work buffers, plus the training image
 and CUDA runtime. The maximum usable size also depends on available memory.
@@ -198,7 +205,9 @@ and return `simulation` and `indexmap`.
 
 Run `python3 test/echo_sampling/check_cuda.py -v` against a running server
 with the plugin installed. Set `G2S_TEST_CUDA_DEVICE` to a GPU UUID to
-exercise UUID selection. The checks also use visible device zero. Set
+exercise UUID selection. The checks compare both output arrays with the
+CPU for continuous and categorical images and volumes, including vertical
+propagation and thin grids. They also use visible device zero. Set
 `CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
 
 ## Native Direct Sampling

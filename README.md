@@ -31,7 +31,7 @@ Native QS supports deterministic CPU-side search-pattern transforms through `-rm
 Native DS is available as `ds`, `DS`, or `DirectSampling`; the old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Native DS honors `-ii` TI-selection maps in vector and full simulation, including initial nodes that have no informed neighbors yet. DS candidate scans now use an array-free deterministic pseudo-random permutation keyed by the global seed, local per-node seed, path order, and variable instead of a contiguous wrapped TI segment, path sorting and strict-informed parallel neighbor waits are deterministic for same-seed reproducibility, and the common continuous norms `1` and `2` avoid generic `pow` calls in the hot score loop.
 Native **Echo Sampling** (`-a es`, `ES`, or `EchoSampling`) simulates univariate 2D images and 3D volumes. Its default CPU backend uses the same `simulation.hpp` path scheduler as QS and DS. Set `-j` for the worker count and `-wPO` for optional dependency ordering. See the [3D Python example](example/python/es/EchoSampling.py) and [ES parameters and tests](DOCUMENTATION.md#native-echo-sampling).
 
-For unconditioned 2D Echo Sampling on Linux, `make -C build es-cuda` builds
+For unconditioned 2D and 3D Echo Sampling on Linux, `make -C build es-cuda` builds
 the worker and its optional CUDA plugin. Pass `'-W_CUDA', 0` or a visible
 GPU UUID to use it. The CPU worker works without the plugin. See the
 [CUDA requirements, options and tests](DOCUMENTATION.md#cuda-echo-sampling).

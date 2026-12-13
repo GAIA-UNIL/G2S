@@ -31,7 +31,44 @@ template<class T> struct Buffer {
     void download(T* dst) const { check(cudaMemcpy(dst,p,bytes,cudaMemcpyDeviceToHost)); }
 };
 
-struct Event { int left,right,top,bottom; unsigned count; };
+// Both grids are x-fastest. A 2D image has one slice and still consumes
+// the same z draw as the native sampler. Never shift a flat index across
+// a row or slice before testing the candidate's three coordinates.
+__host__ __device__ int cellsIn(EchoCudaGrid grid) {
+    return grid.width*grid.height*grid.depth;
+}
+
+__host__ __device__ int linear(EchoCudaGrid grid, EchoCudaLag p) {
+    return (p.z*grid.height+p.y)*grid.width+p.x;
+}
+
+__device__ EchoCudaLag coordinates(EchoCudaGrid grid, unsigned index) {
+    const int row=index/grid.width;
+    const int z=grid.depth==1 ? 0 : row/grid.height;
+    return {int(index%grid.width),row-z*grid.height,z};
+}
+
+__device__ EchoCudaLag difference(EchoCudaLag a, EchoCudaLag b) {
+    return {a.x-b.x,a.y-b.y,a.z-b.z};
+}
+
+struct Box {
+    EchoCudaLag lo,hi;
+
+    __device__ void restrictTo(EchoCudaGrid ti,EchoCudaLag h) {
+        lo.x=max(lo.x,-h.x); hi.x=min(hi.x,ti.width-1-max(0,h.x));
+        lo.y=max(lo.y,-h.y); hi.y=min(hi.y,ti.height-1-max(0,h.y));
+        lo.z=max(lo.z,-h.z); hi.z=min(hi.z,ti.depth-1-max(0,h.z));
+    }
+    __device__ bool empty() const {
+        return lo.x>hi.x || lo.y>hi.y || lo.z>hi.z;
+    }
+    __device__ bool contains(EchoCudaLag p) const {
+        return p.x>=lo.x && p.x<=hi.x && p.y>=lo.y && p.y<=hi.y && p.z>=lo.z && p.z<=hi.z;
+    }
+};
+
+struct Event { Box box; unsigned count; };
 struct Draw { unsigned random[keep], salt, first; };
 
 __host__ __device__ unsigned mix(unsigned x) {
@@ -46,33 +83,53 @@ __global__ void dependencies(EchoCudaGrid di, EchoCudaGrid ti, const unsigned* o
                              unsigned* parents, Event* events, unsigned* pending,
                              unsigned* ends, unsigned* queue, unsigned* size) {
     const unsigned cell=(blockIdx.x*blockDim.x+threadIdx.x)/width, lane=threadIdx.x%width;
-    if(cell>=unsigned(di.width*di.height)) return;
-    const int x=cell%di.width, y=cell/di.width;
+    if(cell>=unsigned(cellsIn(di))) return;
+    const auto origin=coordinates(di,cell);
     const unsigned rank=order[cell];
+    const Box full{{0,0,0},{ti.width-1,ti.height-1,ti.depth-1}};
+    Box box=full;
     unsigned n=0;
-    int left=0, right=ti.width-1, top=0, bottom=ti.height-1;
     for(unsigned base=0;base<length && n<limit;base+=width) {
         const unsigned j=base+lane;
-        const EchoCudaLag h=j<length ? offsets[j] : EchoCudaLag{0,0};
-        const int u=x+h.x, v=y+h.y;
-        const bool inside=unsigned(u)<unsigned(di.width) && unsigned(v)<unsigned(di.height);
-        const unsigned parent=unsigned(v)*di.width+u;
+        const EchoCudaLag h=j<length ? offsets[j] : EchoCudaLag{0,0,0};
+        const EchoCudaLag q{origin.x+h.x,origin.y+h.y,origin.z+h.z};
+        const bool inside=unsigned(q.x)<unsigned(di.width) && unsigned(q.y)<unsigned(di.height)
+                       && unsigned(q.z)<unsigned(di.depth);
+        const unsigned parent=inside ? linear(di,q) : 0;
         const bool eligible=inside && order[parent]<rank;
         const unsigned mask=__ballot_sync(~0u,eligible);
         const unsigned pos=n+__popc(mask & ((1u<<lane)-1));
         if(eligible && pos<limit) {
             parents[width*cell+pos]=parent;
-            atomicAdd(ends+parent,1u);
-            left=max(left,-h.x); right=min(right,ti.width-1-h.x);
-            top=max(top,-h.y); bottom=min(bottom,ti.height-1-h.y);
+            box.restrictTo(ti,h);
         }
         n+=__popc(mask);
     }
-    left=__reduce_max_sync(~0u,left); right=__reduce_min_sync(~0u,right);
-    top=__reduce_max_sync(~0u,top); bottom=__reduce_min_sync(~0u,bottom);
+    n=min(n,limit);
+    box.lo.x=__reduce_max_sync(~0u,box.lo.x); box.hi.x=__reduce_min_sync(~0u,box.hi.x);
+    box.lo.y=__reduce_max_sync(~0u,box.lo.y); box.hi.y=__reduce_min_sync(~0u,box.hi.y);
+    box.lo.z=__reduce_max_sync(~0u,box.lo.z); box.hi.z=__reduce_min_sync(~0u,box.hi.z);
+    __syncwarp();
+    // Thin or small training volumes can fail to contain the entire event.
+    // As in EchoSamplingModule::append, stop at the first infeasible lag.
+    // Only the retained prefix contributes dependencies to the graph.
+    if(box.empty()) {
+        if(lane==0) {
+            box=full;
+            for(unsigned i=0;i<n;++i) {
+                Box next=box;
+                const auto p=coordinates(di,parents[width*cell+i]);
+                next.restrictTo(ti,difference(p,origin));
+                if(next.empty()) { n=i; break; }
+                box=next;
+            }
+        }
+        n=__shfl_sync(~0u,n,0);
+    }
+    if(lane<n) atomicAdd(ends+parents[width*cell+lane],1u);
     if(lane==0) {
-        pending[cell]=min(n,limit);
-        events[cell]={left,right,top,bottom,min(n,limit)};
+        pending[cell]=n;
+        events[cell]={box,n};
         if(!n) queue[atomicAdd(size,1u)]=cell;
     }
 }
@@ -98,7 +155,7 @@ __global__ void advance(unsigned* queue, unsigned begin, unsigned end, unsigned*
 }
 
 // Retain the native per-cell C++ engine and distributions, including the
-// singleton z draw. Capture the first word for ES's exhaustive fallback.
+// z draw (a singleton for 2D). Capture the first word for ES's exhaustive fallback.
 struct Generator {
     using result_type=std::mt19937::result_type;
     std::mt19937 engine;
@@ -121,12 +178,12 @@ void proposals(const Event* events, Draw* draws, unsigned cells, EchoCudaGrid ti
         const auto& e=events[i];
         auto& d=draws[i];
         for(auto& p:d.random) {
-            if(!e.count) p=std::uniform_int_distribution<unsigned>(0,ti.width*ti.height-1)(rng);
+            if(!e.count) p=std::uniform_int_distribution<unsigned>(0,cellsIn(ti)-1)(rng);
             else {
-                int x=std::uniform_int_distribution<int>(e.left,e.right)(rng);
-                int y=std::uniform_int_distribution<int>(e.top,e.bottom)(rng);
-                std::uniform_int_distribution<int>(0,0)(rng);
-                p=y*ti.width+x;
+                int x=std::uniform_int_distribution<int>(e.box.lo.x,e.box.hi.x)(rng);
+                int y=std::uniform_int_distribution<int>(e.box.lo.y,e.box.hi.y)(rng);
+                int z=std::uniform_int_distribution<int>(e.box.lo.z,e.box.hi.z)(rng);
+                p=linear(ti,{x,y,z});
             }
         }
         d.salt=rng();
@@ -135,7 +192,8 @@ void proposals(const Event* events, Draw* draws, unsigned cells, EchoCudaGrid ti
 }
 
 struct Neighborhood {
-    int dx[width],dy[width],offset[width];
+    EchoCudaLag lag[width];
+    int offset[width];
     unsigned parent[width];
     float observed[width];
 };
@@ -176,12 +234,13 @@ template<bool Categorical> struct Best {
 // Called only if no propagated centre fits. The entire valid training box
 // is then searched, with the salt from before any random proposals.
 template<bool Categorical>
-__device__ void bootstrap(const float* ti, int stride, const Neighborhood& h,
+__device__ void bootstrap(const float* ti, EchoCudaGrid grid, const Neighborhood& h,
                           Event e, unsigned salt, unsigned* result) {
     Candidate<Categorical> top[keep];
     for(auto& c:top) c={0,0,missing};
-    for(int y=e.top;y<=e.bottom;++y) for(int x=e.left;x<=e.right;++x) {
-        const unsigned p=y*stride+x;
+    const Box b=e.box;
+    for(int z=b.lo.z;z<=b.hi.z;++z) for(int y=b.lo.y;y<=b.hi.y;++y) for(int x=b.lo.x;x<=b.hi.x;++x) {
+        const unsigned p=linear(grid,{x,y,z});
         Candidate<Categorical> c{distance<Categorical>(ti+p,h,e.count),mix(p^salt),p};
         for(auto& previous:top) if(c.before(previous)) {
             const auto temp=previous;
@@ -193,7 +252,7 @@ __device__ void bootstrap(const float* ti, int stride, const Neighborhood& h,
 }
 
 struct Job {
-    int diWidth,tiWidth;
+    EchoCudaGrid destination,training;
     const unsigned *parents,*order;
     const Event* events;
     const Draw* draws;
@@ -226,9 +285,8 @@ __global__ void sample(Job job, const unsigned* queue) {
     if(t<e.count) {
         const unsigned p=job.parents[cell*width+t];
         h.parent[t]=p;
-        h.dx[t]=int(p%job.diWidth)-int(cell%job.diWidth);
-        h.dy[t]=int(p/job.diWidth)-int(cell/job.diWidth);
-        h.offset[t]=h.dy[t]*job.tiWidth+h.dx[t];
+        h.lag[t]=difference(coordinates(job.destination,p),coordinates(job.destination,cell));
+        h.offset[t]=linear(job.training,h.lag[t]);
         h.observed[t]=job.di[p];
     }
     __syncthreads();
@@ -244,9 +302,9 @@ __global__ void sample(Job job, const unsigned* queue) {
             const unsigned v=i/keep-1;
             const unsigned q=job.lists[h.parent[v]*keep+i%keep];
             if(q!=missing) {
-                const int x=int(q%job.tiWidth)-h.dx[v], y=int(q/job.tiWidth)-h.dy[v];
-                if(x>=e.left && x<=e.right && y>=e.top && y<=e.bottom) {
-                    p=y*job.tiWidth+x;
+                const auto center=difference(coordinates(job.training,q),h.lag[v]);
+                if(e.box.contains(center)) {
+                    p=linear(job.training,center);
                     propagated=true;
                 }
             }
@@ -269,7 +327,7 @@ __global__ void sample(Job job, const unsigned* queue) {
             for(auto& c:candidates) if(c.index==winners[r]) c.index=missing;
         }
     } else if(!t) {
-        bootstrap<Categorical>(job.ti,job.tiWidth,h,e,d.first,winners);
+        bootstrap<Categorical>(job.ti,job.training,h,e,d.first,winners);
     }
     __syncthreads();
     if(t<keep) out[t]=winners[t];
@@ -315,7 +373,7 @@ void echoCuda(const EchoCudaRequest& request) {
     check(cudaGetDeviceProperties(&info,ordinal));
     if(info.major<8) throw std::runtime_error("ES CUDA requires compute capability 8.0 or later");
     fprintf(report,"[CUDA] device=%s pci=%02x:%02x\n",info.name,info.pciBusID,info.pciDeviceID);
-    const unsigned cells=destination.width*destination.height;
+    const unsigned cells=cellsIn(destination);
     Buffer<unsigned> ranks(cells),parents(size_t(cells)*width),queue(cells);
     Buffer<Event> events(cells);
     ranks.upload(order);
@@ -365,12 +423,12 @@ void echoCuda(const EchoCudaRequest& request) {
         proposals(hostEvents.get(),hostDraws.get(),cells,training,seed,threads);
         draws.upload(hostDraws.get());
     }
-    Buffer<float> patterns(training.width*training.height),randomSeeds(cells),values(cells);
+    Buffer<float> patterns(cellsIn(training)),randomSeeds(cells),values(cells);
     Buffer<unsigned> lists(size_t(cells)*keep),indices(cells);
     patterns.upload(ti);
     randomSeeds.upload(seeds);
     mark("draws_and_transfers");
-    Job job{destination.width,training.width,parents.p,ranks.p,events.p,draws.p,patterns.p,
+    Job job{destination,training,parents.p,ranks.p,events.p,draws.p,patterns.p,
             randomSeeds.p,k,lists.p,indices.p,values.p};
     if(categorical) {
         if(blockSize==32) traverse<32,true>(job,queue.p,levels);
@@ -387,7 +445,7 @@ void echoCuda(const EchoCudaRequest& request) {
 
 } // namespace
 
-extern "C" int g2s_echo_cuda_v1(const EchoCudaRequest* request,char* error,size_t capacity) {
+extern "C" int g2s_echo_cuda_v2(const EchoCudaRequest* request,char* error,size_t capacity) {
     try {
         echoCuda(*request);
         return 0;
