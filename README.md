@@ -39,6 +39,22 @@ For reporting-path checks, `example/python/reporting/reporting_probe.py` and `ex
 The native G2S server is currently supported on *UNIX*-based systems, *Linux* and *macOS*. Windows 10+ users can run the server through WSL (Windows Subsystem for Linux), while the Python client interface is also published as a native Windows wheel.
 
 
+## Image caching and output names in G2S 1.1.0
+
+G2S uses the bundled, header-only XXH3-128 implementation for image and JSON cache keys when both peers support it. No xxHash installation is required. Rebuild the server, algorithms and language interface to enable the full change. A new interface falls back to SHA-256 with older servers. Existing SHA-256 objects remain readable and may be uploaded once under their new keys.
+
+Each result is written once. Use the names in `result["artifacts"]` or `im_<position>_<job>` for direct file access. The automatic `<job>`, `id_<job>`, `nw_<job>` and `path_<job>` filenames have been retired. Explicit native output names such as `-o` and `-oi` are links to the same stored object. The `-legacy_output` option still returns positional results.
+
+Native workers use gzip level 1 for new `indexmap` files and default gzip for simulation images. Rebuild the worker executables to enable this change. Existing cache entries remain readable.
+
+See [cache format, compatibility and tests](DOCUMENTATION.md#cache-keys-and-output-files).
+
+### Measuring simulation overhead
+
+For QS and ES, **worker time** runs from launching the executable until it exits. Subtract the algorithm time reported by the worker to get its overhead, then divide by worker time for the overhead fraction. This includes setup, input reads, output writes and cleanup. The [standalone QS benchmark](benchmark/qs_benchmark.py) times the executable directly.
+
+**Client time** also includes uploads, queueing, waiting for completion and fetching results. The native clients check for completion on a 50 ms interval. Rebuild the client to pick up the shorter interval. Use fresh output seeds and report whether inputs were cached when comparing runs.
+
 ## Documentation
 
 An interactive and complete documentation is available [here](https://gaia-unil.github.io/G2S/).
@@ -65,7 +81,7 @@ Because this format uses native in-memory sizes and encodings, compatibility acr
 `make` in `build/Makefile` checks whether `include/zmq.hpp` exists. If missing, it auto-downloads `zmq.hpp` from `cppzmq` using `curl` (preferred), then `wget`, then `python`.
 
 For Python wheels, `zmq.h` must also be available. The packaging Makefile fetches the header from the same pinned libzmq 4.3.5 release used by the Windows build; `setup.py` additionally checks pyzmq and system include paths for source builds outside that helper.
-Release 1.0.1 wheels are built and tested for CPython 3.9 through 3.14, including free-threaded CPython 3.14 (`3.14t`), on Linux, Apple Silicon macOS, and 64-bit Windows. Linux Python 3.9 jobs use Ubuntu 22.04 because newer Ubuntu runner images do not provide that interpreter; the wheels still build inside manylinux 2.28. CPython 3.15 is exercised as a non-blocking preview in the TestPyPI workflow and is not part of the production release matrix until Python 3.15 is final.
+The release workflow targets CPython 3.9 through 3.14, including free-threaded CPython 3.14 (`3.14t`), on Linux, Apple Silicon macOS, and 64-bit Windows. Linux Python 3.9 jobs use Ubuntu 22.04 because newer Ubuntu runner images do not provide that interpreter; the wheels still build inside manylinux 2.28. CPython 3.15 is exercised as a non-blocking preview in the TestPyPI workflow and is not part of the production release matrix until Python 3.15 is final.
 
 Windows wheel builds compile a shared libzmq first, link its MSVC import library explicitly, and bundle the matching DLL inside the `g2s` package. Run `build/python-build/setup_Win_compile_all.bat` before a local Windows wheel build; in GitHub Actions it also exports `G2S_LIBZMQ_ROOT` for PEP 517 build isolation. Shared C++ headers avoid non-standard math macros such as `M_PI`, which MSVC does not expose by default. Windows Python wheels build without zlib linkage, so gzip `.bgrid.gz` helpers are disabled there and plain `.bgrid` payloads remain the supported path.
 

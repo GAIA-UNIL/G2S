@@ -18,6 +18,10 @@
 #ifndef TYPE_DEFINE_HPP
 #define TYPE_DEFINE_HPP
 
+namespace g2s {
+enum class GzipLevel { Default, Fastest };
+}
+
 enum conversionType{
 	MinMinus1=-1,
 	P0,

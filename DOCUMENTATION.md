@@ -177,6 +177,39 @@ The Python and MATLAB native DS examples are intentionally fully unconditional: 
 
 The transform helper in `include/qsTransformUtils.hpp` is shared by QS and native DS. Rotation and scale tolerance maps are inert unless provided by a caller; existing QS deterministic transform behavior should remain unchanged.
 
+## Cache keys and output files
+
+The shared Python, MATLAB and R clients use the existing server availability check to select a cache key algorithm for the current connection. An internal `SERVER_STATUS` probe with protocol version 2 asks for capabilities. A server with XXH3 support sets bit 16 in its positive reply. Older G2S servers return the ordinary status, which selects SHA-256. The public `-serverStatus` query still uses version 1. No extra round trip is needed.
+
+Both key formats fit the 64-byte identifier field.
+
+| Algorithm | Wire representation |
+| --- | --- |
+| XXH3-128 | `xxh3_` followed by 32 lowercase hex characters in canonical digest order, then 27 zero bytes |
+| SHA-256 | 64 lowercase hex characters |
+
+The hash covers the serialized image including its header, or the exact JSON bytes, before compression. The server validates image structure and recomputes the full key, including padding, before storing an upload. XXH3-128 is a non-cryptographic fingerprint for deduplication in a trusted cache. It provides no authentication or protection against deliberately constructed collisions. The vendored [xxHash 0.8.4 header](include/third_party/xxhash/xxhash.h) includes its BSD-2-Clause license. PicoSHA2 handles SHA-256 compatibility.
+
+The two key formats have separate cache entries. Existing files are left in place until normal expiry. Reusing an identical payload under the same key and encoding refreshes its access time without rewriting it. New payloads are written to temporary files in the cache directory and published only after closing successfully. Concurrent writers can share the winner's file.
+
+Native workers use gzip level 1 for new `indexmap` outputs. The shared writer selects the level by the output's semantic name. Simulation images, uploads and other compressed outputs keep the default level. The gzip level is independent of the cache key, so existing objects keep their original compression until they expire.
+
+The 2019 transition to numbered outputs left calls that wrote the same image twice. Native results now use `im_1_<job>`, `im_2_<job>` and successive numbers, with the semantic names recorded in job metadata. For QS and ES, the first two are `simulation` and `indexmap`. NDS also returns `narrowness` and `simulation_path`. Explicit native aliases link directly to the stored file. Scripts using the old automatic names must switch to the numbered names. The browser QS adapter reads and removes those same numbered outputs from its private in-memory filesystem.
+
+Run the following checks from the repository root. The hash benchmark uses a 64,000,000-byte buffer, one warm-up and nine timed iterations per algorithm. The integration checks need a rebuilt Python interface and a running local test server with its data directory accessible to the test process. They create small test jobs and cache entries. Set `G2S_TEST_PORT` when the test server uses a port other than 8128.
+
+```sh
+make -C test/cache_io benchmark
+make -C test/cache_io test
+python3 build/python-build/tests/test_concurrency.py
+```
+
+### Worker time and completion checks
+
+Measure the full worker runtime from launching `qs` or `es` to process exit. Subtract the worker's reported computation time (`result["time"]`, in seconds) to obtain the time spent outside its algorithm timer. Divide that difference by the full worker runtime to obtain the worker overhead fraction. The worker reads input files, sets up the simulation, writes results and cleans up within this interval. A calculation based on the elapsed Python call also includes client and server communication and queueing.
+
+Native clients check completion immediately and target 50 ms between checks, counting the time taken by the previous request. This is a client-side interval. Scheduling and network latency can delay a check. Progress and log requests remain about 600 ms apart during a run. The shared clients also collect the final update when a job finishes. The one-shot `-statusOnly` operation does not wait for completion.
+
 ## Server protocol schema and validation
 
 G2S clients and the server communicate over ZeroMQ using one binary request frame. Every request starts with `infoContainer`, defined in `include/protocol.hpp`:

@@ -223,22 +223,9 @@ int main(int argc, char const *argv[]) {
 
 
 	// LOOK FOR OUTPUT
-	if (arg.count("-o") ==1)
-	{
-		outputFilename=arg.find("-o")->second;
-		run=false;
-	}else{
-		outputFilename=std::to_string(uniqueID);
-		outputIndexFilename=std::string("id_")+std::to_string(uniqueID);
-		outputNarrownessFilename=std::string("nw_")+std::to_string(uniqueID);
-		outputPathFilename=std::string("path_")+std::to_string(uniqueID);
-	}
+	if(arg.count("-o")==1) outputFilename=arg.find("-o")->second;
 	arg.erase("-o");
-
-	if (arg.count("-oi") ==1)
-	{
-		outputIndexFilename=arg.find("-oi")->second;
-	}
+	if(arg.count("-oi")==1) outputIndexFilename=arg.find("-oi")->second;
 	arg.erase("-oi");
 
 	if (arg.count("-op") ==1)
@@ -736,8 +723,8 @@ int main(int argc, char const *argv[]) {
 	g2s::reporting::logParameter(reportFile, "threads_last_level", std::to_string(nbThreadsLastLevel));
 	g2s::reporting::logParameter(reportFile, "seed", std::to_string(seed));
 	g2s::reporting::logParameter(reportFile, "kernel_size", std::to_string(kernelSize));
-	g2s::reporting::logParameter(reportFile, "output_image", outputFilename);
-	g2s::reporting::logParameter(reportFile, "output_index", outputIndexFilename);
+	g2s::reporting::logParameter(reportFile, "output_image", g2s::reporting::outputName(uniqueID,1));
+	g2s::reporting::logParameter(reportFile, "output_index", g2s::reporting::outputName(uniqueID,2));
 	auto begin = std::chrono::high_resolution_clock::now();
 
 	narrowPathSimulation(reportFile, DI, NI, TIs, kernel, QSM, pathPosition, (unsigned*)simulationPath._data,
@@ -774,30 +761,10 @@ int main(int argc, char const *argv[]) {
 	memcpy(id._data,importDataIndex,id.dataSize()*sizeof(unsigned int));
 
 
-	// to remove later
-	id.write(outputIndexFilename);
-	NI.write(outputNarrownessFilename);
-	simulationPath.write(outputPathFilename);
-	DI.write(outputFilename);
-	//end to remove
-
-	// new filename 
-	id.write(std::string("im_2_")+std::to_string(uniqueID));
-	NI.write(std::string("im_3_")+std::to_string(uniqueID));
-	simulationPath.write(std::string("im_4_")+std::to_string(uniqueID));
-	DI.write(std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 3, "narrowness", std::string("im_3_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 4, "simulation_path", std::string("im_4_")+std::to_string(uniqueID));
-	g2s::reporting::logOutput(reportFile, "index_image", outputIndexFilename, id);
-	g2s::reporting::logOutput(reportFile, "narrowness_image", outputNarrownessFilename, NI);
-	g2s::reporting::logOutput(reportFile, "simulation_path", outputPathFilename, simulationPath);
-	g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, DI);
-	g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), id);
-	g2s::reporting::logOutput(reportFile, "narrowness_image_runtime", std::string("im_3_")+std::to_string(uniqueID), NI);
-	g2s::reporting::logOutput(reportFile, "simulation_path_runtime", std::string("im_4_")+std::to_string(uniqueID), simulationPath);
-	g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), DI);
+	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
+	g2s::reporting::writeOutput(reportFile,uniqueID,3,"narrowness",NI,outputNarrownessFilename);
+	g2s::reporting::writeOutput(reportFile,uniqueID,4,"simulation_path",simulationPath,outputPathFilename);
+	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
 
 	free(importDataIndex);
 	importDataIndex=nullptr;

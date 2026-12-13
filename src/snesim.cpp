@@ -1002,7 +1002,8 @@ int main(int argc, char const* argv[]) {
 	g2s::reporting::logParameter(reportFile, "tree_root", options.treeRoot);
 	g2s::reporting::logParameter(reportFile, "force_tree_rebuild", g2s::reporting::boolString(options.forceTreeRebuild));
 	g2s::reporting::logParameter(reportFile, "path_optimization_requested", g2s::reporting::boolString(options.pathOptimizationRequested));
-	g2s::reporting::logParameter(reportFile, "output_image", options.outputName.empty() ? std::string("im_1_")+std::to_string((options.uniqueID == std::numeric_limits<unsigned>::max()) ? 0u : options.uniqueID) : options.outputName);
+	const unsigned outputId = (options.uniqueID == std::numeric_limits<unsigned>::max()) ? 0u : options.uniqueID;
+	g2s::reporting::logParameter(reportFile, "output_image", g2s::reporting::outputName(outputId,1));
 
 	std::vector<g2s::DataImage> trainingImages;
 	std::vector<snesim::TrainingImageSummary> trainingSummaries;
@@ -1249,22 +1250,7 @@ int main(int argc, char const* argv[]) {
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)simulationLoopTime));
 	g2s::reporting::markFinished(reportFile, simulationLoopTime);
 
-	if (options.outputName.empty()) {
-		const unsigned conventionalUniqueID = (options.uniqueID == std::numeric_limits<unsigned>::max()) ? 0u : options.uniqueID;
-		options.outputName = std::string("im_1_") + std::to_string(conventionalUniqueID);
-	}
-
-	destinationImage.write(options.outputName);
-	fprintf(reportFile, "[SNESIM] output written with id '%s'\n", options.outputName.c_str());
-	g2s::reporting::logOutput(reportFile, "simulation_image", options.outputName, destinationImage);
-	const unsigned conventionalUniqueID = (options.uniqueID == std::numeric_limits<unsigned>::max()) ? 0u : options.uniqueID;
-	const std::string conventionalOutputName = std::string("im_1_") + std::to_string(conventionalUniqueID);
-	g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", conventionalOutputName);
-	if (options.outputName != conventionalOutputName) {
-		destinationImage.write(conventionalOutputName);
-		fprintf(reportFile, "[SNESIM] conventional output also written with id '%s'\n", conventionalOutputName.c_str());
-		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", conventionalOutputName, destinationImage);
-	}
+	g2s::reporting::writeOutput(reportFile,outputId,1,"simulation",destinationImage,options.outputName);
 
 	if (options.closeReportFile) {
 		fclose(reportFile);

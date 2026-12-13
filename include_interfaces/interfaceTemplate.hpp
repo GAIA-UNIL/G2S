@@ -15,13 +15,15 @@
 #include <zmq.hpp>
 #include <vector>
 #include "protocol.hpp"
-#include "picosha2.h"
+#include "jobPolling.hpp"
+#include "cacheKey.hpp"
 #include <json/json.h>
 #include <numeric>
 #include <chrono>
 #include <atomic>
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <any>
 #include <set>
 #include <thread>
@@ -398,15 +400,13 @@ public:
 		normalizeJsonGridParameter(input, {"-di_grid_json"}, "-di_grid_json");
 	}
 
-		//to improuve
-	std::string uploadData(zmq::socket_t &socket, std::any matrix, std::any dataTypeVariable=nullptr){
+	std::string uploadData(zmq::socket_t &socket, g2s::cache::Algorithm algorithm, std::any matrix, std::any dataTypeVariable=nullptr){
 		bool withTimeout=false;
-		char sourceName[65]={0};
 
-		char* rawData=convertNativeMatrix2DataImage(matrix, dataTypeVariable).serialize();
-		size_t fullsize=*((size_t*)rawData);
-		std::vector<unsigned char> hash(32);
-		picosha2::hash256((unsigned char*)rawData, ((unsigned char*)rawData)+fullsize, hash.begin(), hash.end());
+		std::unique_ptr<char,decltype(&free)> buffer(convertNativeMatrix2DataImage(matrix, dataTypeVariable).serialize(),&free);
+		const char* rawData=buffer.get();
+		const size_t fullsize=*reinterpret_cast<const size_t*>(rawData);
+		const auto key=g2s::cache::contentKey(rawData,fullsize,algorithm);
 
 		//check existance
 		infoContainer task;
@@ -416,16 +416,9 @@ public:
 		zmq::message_t request( sizeof(infoContainer) + 64 * sizeof(unsigned char));
 		char * positionInTheStream=(char*)request.data();
 
-		char hashInHexa[65]={0};
-		for (int i = 0; i < 32; ++i)
-		{
-			snprintf(hashInHexa+2*i,65-2*i,"%02x",hash.data()[i]);
-		}
-		memcpy(sourceName,hashInHexa,65*sizeof(char));
-
 		memcpy (positionInTheStream, &task, sizeof(infoContainer));
 		positionInTheStream+=sizeof(infoContainer);
-		memcpy (positionInTheStream, hashInHexa, 64 * sizeof(unsigned char));
+		memcpy (positionInTheStream, key.data(), 64 * sizeof(unsigned char));
 		positionInTheStream+=64 * sizeof(unsigned char);
 
 		if(!sendMessage(socket, request) && withTimeout){
@@ -440,7 +433,7 @@ public:
 		int isPresent=*((int*)reply.data());
 
 		//upload if needed
-		if(!isPresent){
+		if(isPresent!=1){
 			infoContainer task;
 			task.version=1;
 			task.task=UPLOAD;
@@ -450,7 +443,7 @@ public:
 
 			memcpy (positionInTheStream, &task, sizeof(infoContainer));
 			positionInTheStream+=sizeof(infoContainer);
-			memcpy (positionInTheStream, hashInHexa, 64 * sizeof(unsigned char));
+			memcpy (positionInTheStream, key.data(), 64 * sizeof(unsigned char));
 			positionInTheStream+=64 * sizeof(unsigned char);
 			memcpy (positionInTheStream, rawData, fullsize);
 			positionInTheStream+=fullsize;
@@ -464,20 +457,12 @@ public:
 			if(!receiveMessage(socket, reply) && withTimeout){
 				sendError("timeout receive data");
 			}
-			if(reply.size()!=sizeof(int)) printf( "%s\n", "wrong answer in upload!");
-			if(*((int*)reply.data())!=0){
-				if(*((int*)reply.data())==1) {
-					printf( "%s\n", "data present before upload!");
-				}
-				else {
-					printf( "%s code : %d\n", "error in upload data!",*((int*)reply.data()));
-				}
+			if(reply.size()!=sizeof(int) || (*((int*)reply.data())!=0 && *((int*)reply.data())!=1)){
+				sendError("error in image upload");
 			}
 		}
-		//clean
-		free(rawData);
 
-		return std::string(sourceName);
+		return std::string(key.data());
 	}
 
 	static std::string trimWhitespaceCopy(const std::string &value){
@@ -608,13 +593,10 @@ public:
 		return anyMapToNative(schema);
 	}
 
-	std::string uploadJson(zmq::socket_t &socket, const std::string &jsonPayload){
+	std::string uploadJson(zmq::socket_t &socket, g2s::cache::Algorithm algorithm, const std::string &jsonPayload){
 		bool withTimeout=false;
-		char sourceName[65]={0};
 		const size_t payloadSize=jsonPayload.size();
-		const unsigned char *payloadBytes=(const unsigned char*)jsonPayload.data();
-		std::vector<unsigned char> hash(32);
-		picosha2::hash256(payloadBytes,payloadBytes+payloadSize,hash.begin(),hash.end());
+		const auto key=g2s::cache::contentKey(jsonPayload.data(),payloadSize,algorithm);
 
 		infoContainer task;
 		task.version=1;
@@ -623,16 +605,9 @@ public:
 		zmq::message_t request(sizeof(infoContainer)+64*sizeof(unsigned char));
 		char * positionInTheStream=(char*)request.data();
 
-		char hashInHexa[65]={0};
-		for (int i = 0; i < 32; ++i)
-		{
-			snprintf(hashInHexa+2*i,65-2*i,"%02x",hash.data()[i]);
-		}
-		memcpy(sourceName,hashInHexa,65*sizeof(char));
-
 		memcpy(positionInTheStream,&task,sizeof(infoContainer));
 		positionInTheStream+=sizeof(infoContainer);
-		memcpy(positionInTheStream,hashInHexa,64*sizeof(unsigned char));
+		memcpy(positionInTheStream,key.data(),64*sizeof(unsigned char));
 		positionInTheStream+=64*sizeof(unsigned char);
 
 		if(!sendMessage(socket, request) && withTimeout){
@@ -655,7 +630,7 @@ public:
 			char * uploadPos=(char*)uploadRequest.data();
 			memcpy(uploadPos,&uploadTask,sizeof(infoContainer));
 			uploadPos+=sizeof(infoContainer);
-			memcpy(uploadPos,hashInHexa,64*sizeof(unsigned char));
+			memcpy(uploadPos,key.data(),64*sizeof(unsigned char));
 			uploadPos+=64*sizeof(unsigned char);
 			if(payloadSize>0){
 				memcpy(uploadPos,jsonPayload.data(),payloadSize);
@@ -675,10 +650,10 @@ public:
 				sendError("error in json upload");
 			}
 		}
-		return std::string(sourceName);
+		return std::string(key.data());
 	}
 
-	void lookForUpload(zmq::socket_t &socket, std::multimap<std::string, std::any> &input){
+	void lookForUpload(zmq::socket_t &socket, g2s::cache::Algorithm algorithm, std::multimap<std::string, std::any> &input){
 
 		auto dataTypeVariable=input.find("-dt");
 		const std::set<std::string> listOfParameterToUploadIfNeededWithdataTypeVariable=parametersUploadedWithDataType();
@@ -688,13 +663,13 @@ public:
 			if(listOfParameterToUploadIfNeededWithdataTypeVariable.find(it->first) != listOfParameterToUploadIfNeededWithdataTypeVariable.end())
 				if(isDataMatrix(it->second)){
 					if(dataTypeVariable!=input.end())
-						it->second=std::any(uploadData(socket, it->second,dataTypeVariable->second));
+						it->second=std::any(uploadData(socket,algorithm, it->second,dataTypeVariable->second));
 					else
 						sendError("-dt is missing, impossible to uplaod a matrix without data type");
 			}
 			if(listOfParameterToUploadIfNeededWithoutdataTypeVariable.find(it->first) != listOfParameterToUploadIfNeededWithoutdataTypeVariable.end()){
 				if(shouldUploadWithoutDataType(it->first,it->second)){
-					const std::string uploadedName=uploadData(socket, it->second);
+					const std::string uploadedName=uploadData(socket,algorithm, it->second);
 					if(uploadedName.empty() && (it->first=="-rmi" || it->first=="-smi")){
 						sendError("failed to upload transform map for "+it->first);
 					}
@@ -704,7 +679,7 @@ public:
 			if(listOfJsonParameterToUploadIfNeeded.find(it->first) != listOfJsonParameterToUploadIfNeeded.end()){
 				const std::string payload=toStringForParameter(it->first,it->second);
 				if(isInlineJsonPayload(payload)){
-					const std::string jsonHash=uploadJson(socket,payload);
+					const std::string jsonHash=uploadJson(socket,algorithm,payload);
 					it->second=std::any(std::string("/tmp/G2S/data/")+jsonHash+std::string(".json"));
 				}
 			}
@@ -712,11 +687,11 @@ public:
 		input.erase("-dt");
 	}
 
-	void uploadRemainingMatrices(zmq::socket_t &socket, std::multimap<std::string, std::any> &input){
+	void uploadRemainingMatrices(zmq::socket_t &socket, g2s::cache::Algorithm algorithm, std::multimap<std::string, std::any> &input){
 		for (auto it=input.begin(); it!=input.end(); ++it)
 		{
 			if(isDataMatrix(it->second)){
-				const std::string uploadedName=uploadData(socket,it->second);
+				const std::string uploadedName=uploadData(socket,algorithm,it->second);
 				if(uploadedName.empty()){
 					sendError("failed to upload matrix argument for "+it->first);
 				}
@@ -1010,9 +985,10 @@ public:
 		}
 
 
-		{// check if server is available
+		auto algorithm=g2s::cache::Algorithm::SHA256;
+		{// Older servers ignore the probe version and return their ordinary status.
 			infoContainer task;
-			task.version=1;
+			task.version=G2S_STATUS_CAPABILITIES_VERSION;
 			task.task=SERVER_STATUS;
 
 			zmq::message_t request (sizeof(infoContainer));
@@ -1028,6 +1004,7 @@ public:
 			}
 			if(reply.size()!=sizeof(int)) sendError("wrong answer!");
 			int serverStatus=*((int*)reply.data());
+			if(serverStatus>0 && (serverStatus & G2S_STATUS_XXH3_128)) algorithm=g2s::cache::Algorithm::XXH3_128;
 			if(serverStatus<1){
 				sendError("something wrong on the server !");
 			}
@@ -1056,8 +1033,8 @@ public:
 
 
 		if (submit) {
-			lookForUpload(socket, input);
-			uploadRemainingMatrices(socket, input);
+			lookForUpload(socket, algorithm, input);
+			uploadRemainingMatrices(socket, algorithm, input);
 		}
 
 		// start the process
@@ -1173,10 +1150,11 @@ public:
 
 		if(waitAndDownload || statusOnly) outputs.insert({"progression",0.f});
 
+		g2s::JobPolling polling;
 		while(!done && (waitAndDownload || statusOnly)) {
-
-			// status
-			if(!silentMode || statusOnly){
+			polling.waitForNextCheck();
+			const bool refreshProgress=!silentMode && polling.progressDue();
+			if(refreshProgress || statusOnly){
 				infoContainer task;
 				task.version=1;
 				task.task=PROGESSION;
@@ -1212,12 +1190,6 @@ public:
 					}
 					outputs.find("progression")->second=lastProgression;
 				}
-				if(showLogs && !statusOnly){
-					printNewTextChunk(downloadTextArtifact(socket, logArtifactName, withTimeout), logOffset, false);
-					if(textArtifactExists(socket, warningArtifactName, withTimeout)){
-						printNewTextChunk(downloadTextArtifact(socket, warningArtifactName, withTimeout), warningOffset, true);
-					}
-				}
 				if(statusOnly) break;
 			}
 
@@ -1247,7 +1219,16 @@ public:
 				}else{
 
 					int statusCode=*((int*)reply.data());
+					// Collect the final log lines even when the worker exits between updates.
+					if(showLogs && !silentMode && (refreshProgress || statusCode>=0)){
+						printNewTextChunk(downloadTextArtifact(socket, logArtifactName, withTimeout), logOffset, false);
+						if(textArtifactExists(socket, warningArtifactName, withTimeout)){
+							printNewTextChunk(downloadTextArtifact(socket, warningArtifactName, withTimeout), warningOffset, true);
+						}
+					}
 					if(statusCode==0){
+						// Reload the completed snapshot when assembling the result.
+						progressSnapshot.clear();
 						char buff[100];
 						snprintf(buff, sizeof(buff), "progress %.3f%%\n",100.);
 						std::string buffAsStdStr = buff;
@@ -1325,7 +1306,6 @@ public:
 				kill=true;
 				break;
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(600));
 		}
 
 		if(kill && !done) {
@@ -1336,7 +1316,6 @@ public:
 
 
 		lockThread();
-		//id.write(std::string("im_2_")+std::to_string(uniqueID));
 
 		//look for imageData result
 		int dataIndex=1;

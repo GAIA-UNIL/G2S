@@ -6,11 +6,13 @@ arrive before replying to any client, so serialized network I/O fails the test.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import struct
 import sys
 import sysconfig
 import threading
+import time
 import unittest
 import warnings
 
@@ -24,11 +26,14 @@ def integer(value):
 
 
 class ProtocolServer:
-    def __init__(self, gate=None, clients=4, fail=False, warn=False):
+    def __init__(self, gate=None, clients=4, fail=False, warn=False, running_checks=0):
         self.gate = gate
         self.clients = clients
         self.fail = fail
         self.warn = warn
+        self.running_checks = running_checks
+        self.job_polls = []
+        self.progress_polls = 0
         self.ready = threading.Event()
         self.stop = threading.Event()
         self.error = None
@@ -64,7 +69,7 @@ class ProtocolServer:
                     continue
                 route, empty, message = socket.recv_multipart()
                 version, task = struct.unpack_from("=ii", message)
-                assert version == 1
+                assert version == 1 or (version == 2 and task == 11)
                 name = message[8:72].split(b"\0", 1)[0].decode(errors="replace")
                 if task == 11:  # SERVER_STATUS
                     reply = integer(1)
@@ -72,12 +77,14 @@ class ProtocolServer:
                     reply = b"1.0.1"
                 elif task == 4:  # EXIST
                     if (name.startswith("meta_") or (self.fail and name.startswith("error_"))
+                            or (self.running_checks and name.startswith("progress_"))
                             or (self.warn and name.startswith("warning_"))):
                         reply = integer(3)  # text artifact
                     else:
                         present = name in uploads or name.startswith(("im_1_", "im_2_"))
                         reply = integer(int(present))
                 elif task == 2:  # UPLOAD
+                    assert name == hashlib.sha256(message[72:]).hexdigest()  # v1 fallback
                     uploads[name] = message[72:]
                     reply = integer(0)
                 elif task == 1:  # JOB
@@ -85,9 +92,13 @@ class ProtocolServer:
                     job_id = len(jobs) + 1
                     jobs[job_id] = job
                     reply = struct.pack("=I", job_id)
-                elif task in (5, 6, 7, 12):
-                    # PROGRESSION, DURATION, KILL, JOB_STATUS
-                    reply = integer({5: 100000, 6: 10, 7: 0, 12: int(self.fail)}[task])
+                elif task == 12:  # JOB_STATUS
+                    self.job_polls.append(time.monotonic())
+                    reply = integer(-1 if len(self.job_polls) <= self.running_checks else int(self.fail))
+                elif task in (5, 6, 7):  # PROGRESSION, DURATION, KILL
+                    if task == 5:
+                        self.progress_polls += 1
+                    reply = integer({5: 100000, 6: 10, 7: 0}[task])
                 elif task == 3:  # DOWNLOAD: echo each job's own training image
                     job_id = int(name.rsplit("_", 1)[1])
                     reply = uploads[jobs[job_id]["Parameter"]["-ti"][0]]
@@ -96,6 +107,9 @@ class ProtocolServer:
                         reply = b"error_message=deliberate test failure\n\0"
                     elif name.startswith("warning_"):
                         reply = b"message=deliberate test warning\n"
+                    elif name.startswith("progress_"):
+                        progress = 100 if len(self.job_polls) > self.running_checks else 25
+                        reply = f"progress_percent={progress}\n".encode()
                     elif name.startswith("meta_"):
                         reply = (b"status=finished\nduration_ms=10\n"
                                  b"result_output_1_name=simulation\n"
@@ -169,6 +183,25 @@ class ConcurrencyTests(unittest.TestCase):
             legacy = g2s.run(*options, "-legacy_output", "-waitAndDownload", job_id)
             np.testing.assert_array_equal(legacy[0], source)
             self.assertEqual(g2s.run(*options, "-kill", job_id)["job_id"], job_id)
+
+    def test_completion_checks_are_independent_of_progress(self):
+        for silent in (False, True):
+            with self.subTest(silent=silent), ProtocolServer(running_checks=3) as server:
+                options = ("-sa", "127.0.0.1", "-p", server.port, "-TO", 3000)
+                if silent:
+                    options += ("-silent",)
+                result = g2s.run(*options, a="echo", ti=np.ones((2, 2)), dt=[0])
+                self.assertEqual(result["progress"], 100)
+                self.assertEqual(len(server.job_polls), 4)
+                # Allow scheduling jitter but catch both busy polling and the old 600 ms sleep.
+                elapsed = server.job_polls[-1] - server.job_polls[0]
+                self.assertGreater(elapsed, 0.08)
+                self.assertLess(elapsed, 1.0)
+                if silent:
+                    self.assertEqual(server.progress_polls, 0)
+                else:
+                    self.assertGreaterEqual(server.progress_polls, 1)
+                    self.assertLess(server.progress_polls, len(server.job_polls))
 
     def test_worker_errors_restore_thread_state(self):
         with ProtocolServer(fail=True) as server:

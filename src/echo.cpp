@@ -27,7 +27,7 @@ int main(int argc, char const *argv[]) {
 
 	char logFileName[2048]={0};
 	char sourceFileName[2048];
-	char outputFilename[2048]={0};
+	std::string outputFilename;
 	jobIdType uniqueID=-1;
 	bool run=true;
 
@@ -50,9 +50,6 @@ int main(int argc, char const *argv[]) {
 	if(reportFile==nullptr){
 		reportFile=stderr;
 	}
-	if(outputFilename[0]=='\0' && uniqueID!=jobIdType(-1)){
-		snprintf(outputFilename,2048,"%u",uniqueID);
-	}
 	g2s::reporting::markStarted(reportFile, "echo");
 	for (int i = 0; i < argc; ++i)
 	{
@@ -72,7 +69,7 @@ int main(int argc, char const *argv[]) {
 	int outputCount=arg.count("-o");
 	if (outputCount >0)
 	{
-		strcpy(outputFilename,(arg.find("-o")->second).c_str());
+		outputFilename=arg.find("-o")->second;
 	}
 	arg.erase("-o");
 
@@ -89,14 +86,7 @@ int main(int argc, char const *argv[]) {
 		fprintf(reportFile, "Variable %d is: %s\n", i, (srcInput._types[i]==g2s::DataImage::VariableType::Categorical ? "Categorical" : "Continuous") );
 	}
 
-	// to remove later
-	srcInput.write(outputFilename);
-	//end to remove
-
-	// new filename 
-	srcInput.write(std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), srcInput);
+	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",srcInput,outputFilename);
 	g2s::reporting::markFinished(reportFile, 0.0);
 
 

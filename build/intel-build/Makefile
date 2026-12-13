@@ -82,6 +82,8 @@ include .depend
 %.o: $(SRCS)/%.cpp 
 	$(CXX) $(CFLAGS) $(CXXFLAGS) $(CXX_FLAGS) -c -o $@ $<  $(INC) $(LIBINC) $(OPENCL_INC)
 
+server.o: ../../version
+
 g2s_server: server.o dataManagement.o jobManager.o jobTasking.o status.o
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS) $(LDFLAGS_SERVER_ONLY)
 

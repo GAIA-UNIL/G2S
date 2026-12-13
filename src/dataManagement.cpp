@@ -16,6 +16,8 @@
 */
 
 #include "dataManagement.hpp"
+#include "cacheKey.hpp"
+#include "cacheStorage.hpp"
 #include "jobReporting.hpp"
 #include <algorithm>
 #include <cctype>
@@ -27,16 +29,8 @@
 inline bool fileExist (char* name);
 
 namespace {
-const size_t HashSize = 64;
+const size_t HashSize = g2s::cache::keySize;
 const size_t MaxPayloadSize = g2s::DataImage::MaxSerializedBytes;
-
-bool isValidHash(const char* data, size_t size){
-	if(!data || size < HashSize) return false;
-	for(size_t i = 0; i < HashSize; ++i){
-		if(!std::isxdigit(static_cast<unsigned char>(data[i]))) return false;
-	}
-	return true;
-}
 
 bool copySafeDataName(char* output, const char* data, size_t size){
 	if(!output || !data || size < HashSize) return false;
@@ -55,95 +49,6 @@ bool copySafeDataName(char* output, const char* data, size_t size){
 	memcpy(output, data, nameSize);
 	output[nameSize]='\0';
 	return true;
-}
-
-void hashToHex(const std::vector<unsigned char>& hash, char* output){
-	for (int i = 0; i < 32; ++i)
-	{
-		snprintf(output+2*i,65-2*i,"%02x",hash.data()[i]);
-	}
-	output[64]='\0';
-}
-
-bool computePayloadHash(const char* data, size_t size, char* output){
-	if(!data || !output || size == 0) return false;
-	std::vector<unsigned char> hash(32);
-	picosha2::hash256((const unsigned char*)data, ((const unsigned char*)data)+size, hash.begin(), hash.end());
-	hashToHex(hash, output);
-	return true;
-}
-
-bool computeSerializedDataHash(const char* data, size_t size, char* output){
-	if(!data || !output || size == 0) return false;
-
-	std::vector<unsigned char> hash(32);
-	picosha2::hash256((const unsigned char*)data, ((const unsigned char*)data)+size, hash.begin(), hash.end());
-	hashToHex(hash, output);
-	return true;
-}
-
-int publishTempFile(const char* tmpFilename, const char* filename, bool force){
-	if(force){
-		if(rename(tmpFilename, filename) == 0) return 0;
-		fprintf(stderr, "Could not move temporary payload %s to %s: %s\n", tmpFilename, filename, strerror(errno));
-		remove(tmpFilename);
-		return -1;
-	}
-	if(link(tmpFilename, filename) == 0){
-		remove(tmpFilename);
-		return 0;
-	}
-	const int publishError=errno;
-	fprintf(stderr, "Could not publish payload %s to %s: %s\n", tmpFilename, filename, strerror(publishError));
-	remove(tmpFilename);
-	return publishError == EEXIST ? 1 : -1;
-}
-
-int writePayloadFile(const char* filename, const char* data, size_t size, bool force, bool compressed){
-	static unsigned tempCounter=0;
-	char tmpFilename[4096];
-	snprintf(tmpFilename,4096,"%s.tmp.%ld.%u",filename,(long)getpid(),tempCounter++);
-
-	if(compressed)
-	{
-		gzFile dataFile=gzopen(tmpFilename,"wb");
-		if(!dataFile) {
-			fprintf(stderr, "Could not open temporary payload %s for writing\n", tmpFilename);
-			return -1;
-		}
-		if(gzwrite(dataFile, data, size) != int(size)){
-			int gzipError=Z_OK;
-			const char* gzipMessage=gzerror(dataFile, &gzipError);
-			fprintf(stderr, "Could not write compressed payload %s: %s\n", tmpFilename, gzipMessage ? gzipMessage : "unknown zlib error");
-			gzclose(dataFile);
-			remove(tmpFilename);
-			return -1;
-		}
-		if(gzclose(dataFile) != Z_OK){
-			fprintf(stderr, "Could not finalize compressed payload %s\n", tmpFilename);
-			remove(tmpFilename);
-			return -1;
-		}
-	}else{
-		FILE* dataFile=fopen(tmpFilename,"wb");
-		if(!dataFile) {
-			fprintf(stderr, "Could not open temporary payload %s for writing: %s\n", tmpFilename, strerror(errno));
-			return -1;
-		}
-		if(fwrite (data , sizeof(char), size, dataFile) != size){
-			fprintf(stderr, "Could not write payload %s: %s\n", tmpFilename, strerror(errno));
-			fclose(dataFile);
-			remove(tmpFilename);
-			return -1;
-		}
-		if(fclose(dataFile) != 0){
-			fprintf(stderr, "Could not close payload %s after writing: %s\n", tmpFilename, strerror(errno));
-			remove(tmpFilename);
-			return -1;
-		}
-	}
-
-	return publishTempFile(tmpFilename, filename, force);
 }
 
 bool readCompressedFile(const char* filename, std::vector<char>& output, size_t maxSize){
@@ -269,36 +174,15 @@ inline bool fileExist (char* name) {
 }
 
 
-int storeData(char* data, size_t sizeBuffer,bool force, bool compressed=true){
-	size_t inSize=sizeBuffer;
-	char hash[65]={0};
-	if(isValidHash(data, inSize) && inSize>=HashSize+sizeof(size_t)){
-		memcpy(hash,data,HashSize);
-		//fprintf(stderr, "add file %s\n", hash);
-		data+=HashSize;
-		inSize-=HashSize;
-		if(!g2s::DataImage::validateSerializedData(data, inSize)) return -1;
-		char computedHash[65]={0};
-		if(!computeSerializedDataHash(data, inSize, computedHash)) return -1;
-		if(memcmp(hash, computedHash, HashSize) != 0) return -1;
-		//int dim=((int*)data)[0];
-		//int nbVariable=((int*)data)[1];
-		//fprintf(stderr, "dim:%d nV:%d \n",dim, nbVariable  );
-		//if((dim>0) && (nbVariable>0))
-		{
-
-			char filename[4096];
-			if(compressed)
-			{
-				snprintf(filename,4096,"/tmp/G2S/data/%s.bgrid.gz",hash);
-			}else{
-				snprintf(filename,4096,"/tmp/G2S/data/%s.bgrid",hash);
-			}
-			return writePayloadFile(filename, data, inSize, force, compressed);
-		}
-		return 0;
-	}
-	return -1;
+int storeData(char* data, size_t sizeBuffer, bool force, bool compressed=true){
+	if(!data || sizeBuffer<HashSize+sizeof(size_t)) return -1;
+	const char* payload=data+HashSize;
+	const size_t size=sizeBuffer-HashSize;
+	if(!g2s::DataImage::validateSerializedData(payload, size)) return -1;
+	if(!g2s::cache::matches(data,payload,size)) return -1;
+	char filename[4096];
+	snprintf(filename,sizeof(filename),"/tmp/G2S/data/%.*s.bgrid%s",int(HashSize),data,compressed ? ".gz" : "");
+	return g2s::cache::storePayload(filename,payload,size,force,compressed);
 }
 
 zmq::message_t sendData( char* dataName){
@@ -322,35 +206,14 @@ zmq::message_t sendData( char* dataName){
 	return zmq::message_t(0);
 }
 
-int storeJson(char* data, size_t sizeBuffer,bool force, bool compressed=true){
-	size_t inSize=sizeBuffer;
-	char hash[65]={0};
-	if(isValidHash(data, inSize) && inSize>HashSize && inSize-HashSize<=MaxPayloadSize){
-		memcpy(hash,data,HashSize);
-		//fprintf(stderr, "add file %s\n", hash);
-		data+=HashSize;
-		inSize-=HashSize;
-		char computedHash[65]={0};
-		if(!computePayloadHash(data, inSize, computedHash)) return -1;
-		if(memcmp(hash, computedHash, HashSize) != 0) return -1;
-		//int dim=((int*)data)[0];
-		//int nbVariable=((int*)data)[1];
-		//fprintf(stderr, "dim:%d nV:%d \n",dim, nbVariable  );
-		//if((dim>0) && (nbVariable>0))
-		{
-
-			char filename[4096];
-			if(compressed)
-			{
-				snprintf(filename,4096,"/tmp/G2S/data/%s.json.gz",hash);
-			}else{
-				snprintf(filename,4096,"/tmp/G2S/data/%s.json",hash);
-			}
-			return writePayloadFile(filename, data, inSize, force, compressed);
-		}
-		return 0;
-	}
-	return -1;
+int storeJson(char* data, size_t sizeBuffer, bool force, bool compressed=true){
+	if(!data || sizeBuffer<=HashSize || sizeBuffer-HashSize>MaxPayloadSize) return -1;
+	const char* payload=data+HashSize;
+	const size_t size=sizeBuffer-HashSize;
+	if(!g2s::cache::matches(data,payload,size)) return -1;
+	char filename[4096];
+	snprintf(filename,sizeof(filename),"/tmp/G2S/data/%.*s.json%s",int(HashSize),data,compressed ? ".gz" : "");
+	return g2s::cache::storePayload(filename,payload,size,force,compressed);
 }
 
 zmq::message_t sendJson( char* dataName){

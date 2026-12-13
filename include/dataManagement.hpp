@@ -21,7 +21,6 @@
 #include <iostream>
 #include "zlib.h"
 #include <zmq.hpp>
-#include "picosha2.h"
 #include "utils.hpp"
 #include "DataImage.hpp"
 
