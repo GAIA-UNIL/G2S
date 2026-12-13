@@ -17,6 +17,7 @@
 
 #include <cstring>
 #include "AcceleratorDevice.hpp"
+#include "qsScore.hpp"
 #include "sharedMemoryManager.hpp"
 #include "utils.hpp"
 #include "complexMulti.hpp"
@@ -105,6 +106,14 @@ bool  AcceleratorDevice::candidateForPattern(std::vector<std::vector<int> > &nei
 			if(_min[j]>neighborArrayVector[i][j])_min[j]=neighborArrayVector[i][j];
 			if(_max[j]<neighborArrayVector[i][j])_max[j]=neighborArrayVector[i][j];
 		}
+	}
+	for (size_t d=0; d<_srcSize.size(); ++d) {
+		if (unsigned(_max[d]-_min[d]) < _srcSize[d]) continue;
+		if (!_circularTI) return false;
+		std::vector<std::vector<int>> folded;
+		std::vector<std::vector<float>> sums;
+		g2s::qsFoldPattern(_srcSize,neighborArrayVector,neighborValueArrayVector,folded,sums);
+		return candidateForPattern(folded,sums,variablesCoefficient,delta0);
 	}
 	
 	{

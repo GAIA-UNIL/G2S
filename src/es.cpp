@@ -330,9 +330,10 @@ void run(Args& args,FILE* report,jobIdType id) {
 		}else{
 			EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
 			                           kernel,table.isEmpty() ? nullptr : &table);
-			simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
+			const bool matched=simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
 			           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
 			           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+			if(!matched) throw std::runtime_error("No valid training image match for an ES pattern");
 			if(p.adaptiveCount) adaptiveStats=sampler.adaptiveStats();
 		}
 	}

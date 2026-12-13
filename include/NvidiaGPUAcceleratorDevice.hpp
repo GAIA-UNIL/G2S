@@ -17,11 +17,13 @@
 
 //To use only for debugging purpose
 
-#ifndef CPU_THREAD_ACCELERATOR_DEVICE_DEVICE_HPP
-#define CPU_THREAD_ACCELERATOR_DEVICE_DEVICE_HPP
+#ifndef NVIDIA_GPU_ACCELERATOR_DEVICE_HPP
+#define NVIDIA_GPU_ACCELERATOR_DEVICE_HPP
 
 #include "AcceleratorDevice.hpp"
-#include <cublas_v2.h>
+#include <cuda_runtime.h>
+
+#include "qsCudaSelection.hpp"
 #include <cufft.h>
 
 //#if PRECISION == 1
@@ -62,15 +64,13 @@ public:
 	void computeRealMissmatchAndRemoveWrongPattern(float* delta0);
 
 private:
-	cublasHandle_t _cublasHandle;
+	using QsCandidate = g2s::cuda_selection::QsCandidate;
 	cufftComplex* _frenquencySpaceInput=nullptr;
 	std::vector<cufftComplex*> _frenquencySpaceOutputArray;
 
 	cufftHandle _pInv;
 	cufftHandle _p;
 
-	cufftHandle _pPatchM;
-	cufftHandle _pPatchL;
 
 	inline unsigned index( std::vector<int> &deltaVect){
 		unsigned finalValue=deltaVect.back();
@@ -83,15 +83,13 @@ private:
 	}
 
 	cudaStream_t _cudaLocalStream=0;
-	cudaEvent_t _cudaEventFinal;
-
-	unsigned int* _encodedPosition_d=nullptr;
-	unsigned int _encodedPosition_dSize=0;
-	float* _mismatch_d=nullptr;
-
-	unsigned _reducedFftSize;
-	unsigned _reducedRealSize;
-
+	unsigned _blocks=0, _resultCapacity=0;
+	QsCandidate* _partial=nullptr;
+	QsCandidate* _result=nullptr;
+	QsCandidate* _hostResult=nullptr;
+	unsigned* _dims=nullptr;
+	int* _minimum=nullptr;
+	float _supportFloor=0.f;
 
 	std::vector<float> _neighborValueArrayVectorFlatted;
 	std::vector<unsigned> _neighborArrayFlatted;

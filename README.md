@@ -19,11 +19,13 @@
 
 Currently the **G2S** interface is available for *MATLAB* and *Python*. **G2S** is provided with **QS** (QuickSampling), **AS** (Anchor Sampling), native **DS** (Direct Sampling), **ES** (Echo Sampling), and **NDS** (Narrow Distribution Selection).
 
-### Selecting CUDA devices in QS and AutoQS
+### QuickSampling on NVIDIA GPUs
 
-With a CUDA build, pass a zero-based device index or a full GPU UUID from `nvidia-smi -L` to `-W_CUDA`. You can mix them in one call, for example `'-W_CUDA', 'GPU-ab112233-4455-6677-8899-aabbccddeeff', 0`. Replace the example UUID with your own. The `GPU-` prefix is optional and matching ignores case. Only devices visible to the running CUDA process can be selected. An invalid or unavailable selector stops the job.
+Build and deploy **both** the QS executable and the CUDA plugin. Older CUDA plugins can select the least similar categorical neighbourhood, even when the returned value agrees with the index map. Recompute affected categorical and mixed simulations. A CUDA request now fails on a CPU-only build or with an incompatible plugin. See the [score definition, regression tests and RTX measurements](benchmark/qs_cuda/README.md).
 
-Rebuild the executables and `g2s_cuda.so` with CUDA 10 or later for UUID support. Run `make -C test/qs_cuda` to test device selection with a mock plugin on a CPU-only machine.
+With CUDA enabled, QS and AutoQS accept visible zero-based ordinals or full GPU UUIDs after `-W_CUDA`. For example, use `'-W_CUDA', 'GPU-ab112233-4455-6677-8899-aabbccddeeff'` with your own UUID from `nvidia-smi -L`. The prefix is optional and matching ignores case. Repeat a selector for multiple workers on one device. Set `-j` to the total number of workers, including any CPU workers.
+
+Run `make -C test/qs_cuda` without a GPU to check device selection and FFT scores. On a CUDA host, run `make -C test/qs_cuda cuda GPU_UUID="$GPU_UUID"` after building the plugin. The [test instructions](test/qs_cuda/README.md) include native server integration checks.
 
 ### Native simulation features
 

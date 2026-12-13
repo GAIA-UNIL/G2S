@@ -69,6 +69,8 @@ g2s_server: server.o dataManagement.o jobManager.o jobTasking.o status.o
 echo: echo.o DataImage.o
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS)
 
+NvidiaGPUAcceleratorDevice.o: $(SRCS)/../include/NvidiaGPUAcceleratorDevice.hpp $(SRCS)/../include/qsScore.hpp $(SRCS)/../include/qsCudaSelection.hpp
+
 g2s_cuda.so:  NvidiaGPUAcceleratorDevice.o
 	$(NVCC) -ccbin=$(CXX) -shared -o $@ $^ $(NVLIB) 
 

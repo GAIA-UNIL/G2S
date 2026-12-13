@@ -1,4 +1,7 @@
 extern "C" {
+#ifndef LEGACY_PLUGIN
+int g2s_cudaQsScoreVersion() { return 2; }
+#endif
 void g2s_cudaGetDeviceCount(int* count) { *count = 2; }
 void c_NvidiaGPUAcceleratorDevice() {}
 

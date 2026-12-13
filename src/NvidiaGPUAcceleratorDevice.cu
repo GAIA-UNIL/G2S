@@ -15,15 +15,19 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-//To use only for debugging purpose
-
 #include <cstring>
+#include <cub/block/block_reduce.cuh>
+#include "qsScore.hpp"
 #include "NvidiaGPUAcceleratorDevice.hpp"
+using g2s::cuda_selection::QsCandidate;
 #include "sharedMemoryManager.hpp"
 #include "utils.hpp"
 #include <algorithm>
 
 extern "C"{
+// QS v2 ranks signed scores and normalizes overlap before reduction.
+int g2s_cudaQsScoreVersion() { return 2; }
+
 void g2s_cudaGetDeviceCount ( int* count ){
 	cudaGetDeviceCount (count );
 }
@@ -38,19 +42,6 @@ int g2s_cudaGetDeviceUUID(int ordinal, unsigned char* bytes) {
 #endif
 }
 
-#define PARTIAL_FFT
-
-#ifndef FFTW_PLAN_OPTION
-	//FFTW_PATIENT
-	#define FFTW_PLAN_OPTION FFTW_ESTIMATE
-#endif
-// #if __cilk
-// 	#define fillVectorized(name, begin, amount, value) name[begin:amount]=value;
-// #else
-	#define fillVectorized(name, begin, amount, value) std::fill(name+begin,name+begin+amount,value);
-// #endif
-
-
 #define gpuErrchk(ans) { gpuAssert((ans), __FILE__, __LINE__); }
 //#define gpuErrchk(ans) { (ans); }
 inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=true)
@@ -58,47 +49,6 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
 	if (code != cudaSuccess) 
 	{
 		fprintf(stderr,"GPUassert: %s %s %d\n", cudaGetErrorString(code), file, line);
-		if (abort) exit(code);
-	}
-}
-
-static const char *_cudaGetErrorEnum(cublasStatus_t error)
-{
-	switch (error)
-	{
-		case CUBLAS_STATUS_SUCCESS:
-			return "CUBLAS_STATUS_SUCCESS";
-
-		case CUBLAS_STATUS_NOT_INITIALIZED:
-			return "CUBLAS_STATUS_NOT_INITIALIZED";
-
-		case CUBLAS_STATUS_ALLOC_FAILED:
-			return "CUBLAS_STATUS_ALLOC_FAILED";
-
-		case CUBLAS_STATUS_INVALID_VALUE:
-			return "CUBLAS_STATUS_INVALID_VALUE";
-
-		case CUBLAS_STATUS_ARCH_MISMATCH:
-			return "CUBLAS_STATUS_ARCH_MISMATCH";
-
-		case CUBLAS_STATUS_MAPPING_ERROR:
-			return "CUBLAS_STATUS_MAPPING_ERROR";
-
-		case CUBLAS_STATUS_EXECUTION_FAILED:
-			return "CUBLAS_STATUS_EXECUTION_FAILED";
-
-		case CUBLAS_STATUS_INTERNAL_ERROR:
-			return "CUBLAS_STATUS_INTERNAL_ERROR";
-	}
-
-	return "<unknown>";
-}
-
-inline void gpuAssert(cublasStatus_t code, const char *file, int line, bool abort=true)
-{
-	if (code != CUBLAS_STATUS_SUCCESS) 
-	{
-		fprintf(stderr,"GPUassert: %s %s %d\n", _cudaGetErrorEnum(code), file, line);
 		if (abort) exit(code);
 	}
 }
@@ -187,8 +137,8 @@ __global__ void removeBorderGridFlipd(float* dst, const unsigned int size, const
 
 	int i = blockIdx.x * blockDim.x + threadIdx.x;
 	int blockId = blockIdx.y * blockDim.y + threadIdx.y;
-	int pos = i + blockId * delta;
-	if (pos < size && blockId < blockSize){
+	unsigned pos = i + blockId * delta;
+	if (pos < size && i < blockSize){
 		dst[pos]=remplace;
 	}
 }
@@ -199,29 +149,90 @@ __global__ void fma(float* realSpace, const unsigned int size,  const float alph
 		realSpace[i]=fmaf(realSpace[i],alpha,delta);
 }
 
-__global__ void updateMask(float* realSpace1, float* realSpace2, const unsigned int size, const unsigned int deltaCross){
-	int i = blockIdx.x*blockDim.x + threadIdx.x;
-	if (i < size)
-		realSpace1[i]*=realSpace2[(i+deltaCross)%size];
+__global__ void updateMask(float* overlap, const float* mask, unsigned size, int delta,
+                           const unsigned* dims, const int* minimum, unsigned rank) {
+	const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= size || !isfinite(overlap[i])) return;
+	unsigned centre = i + delta; // a valid bounded pattern never wraps
+	if (rank) {
+		centre = 0;
+		unsigned stride = 1;
+		for (unsigned d = 0; d < rank; ++d) {
+			const unsigned n = dims[d];
+			centre += ((i/stride%n+n-unsigned(-minimum[d])%n)%n)*stride;
+			stride *= n;
+		}
+	}
+	if (!mask[centre]) overlap[i] = 0.f;
 }
 
-__global__ void compensateMissingDatakernel(float* errorsArray, float* crossErrorsArray, const unsigned int size, float val){
-	int j = blockIdx.x*blockDim.x + threadIdx.x;
-	if (j < size)
-	{
-		errorsArray[j]=-std::fabs(errorsArray[j]/(crossErrorsArray[j]*crossErrorsArray[j]*crossErrorsArray[j]*crossErrorsArray[j]));
-		if(crossErrorsArray[j]==0.0f) errorsArray[j]=val;
+__global__ void compensateMissingDatakernel(float* scores, const float* overlap, unsigned size, float floor) {
+	const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i < size) scores[i] = g2s::qsCrossScore(scores[i], overlap[i], size, floor);
+}
+
+__global__ void setScore(float* scores, unsigned index, float value) {
+	scores[index] = value;
+}
+
+__global__ void maskRadius(float* scores, unsigned size, unsigned position, float value, float radius2,
+                           const unsigned* dims, unsigned rank, bool circular) {
+	const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= size) return;
+	float distance2 = 0;
+	unsigned stride = 1;
+	for (unsigned d = 0; d < rank; ++d) {
+		const unsigned n = dims[d];
+		unsigned dx = abs(int(i/stride%n) - int(position/stride%n));
+		if (circular) dx = min(dx, n-dx);
+		distance2 += float(dx)*dx;
+		stride *= n;
+	}
+	if (distance2 <= radius2) scores[i] = value;
+}
+
+namespace {
+using g2s::cuda_selection::Best;
+using g2s::cuda_selection::MergeBest;
+constexpr unsigned threads = 256;
+constexpr unsigned batch = 4;
+
+// The first pass partitions indices disjointly. A single block then merges
+// the sorted short lists. No atomics or host round-trip between ranks.
+template<unsigned K, bool finalPass>
+__global__ void selectBest(float* scores, unsigned size, QsCandidate* partial,
+                           QsCandidate* result, unsigned count, unsigned seed) {
+	Best<K> local;
+	local.clear();
+	for (unsigned i = blockIdx.x*blockDim.x + threadIdx.x; i < size; i += gridDim.x*blockDim.x) {
+		QsCandidate candidate = finalPass ? partial[i] : QsCandidate{scores[i], i};
+		local.insert(candidate, seed);
+	}
+	using Reduce = cub::BlockReduce<Best<K>, threads>;
+	__shared__ typename Reduce::TempStorage storage;
+	const Best<K> best = Reduce(storage).Reduce(local, MergeBest<K>{seed});
+	if (threadIdx.x == 0) {
+		for (unsigned j = 0; j < count; ++j) {
+			const auto winner = best.entries[j];
+			if (finalPass) {
+				result[j] = winner;
+				if (winner.index != UINT_MAX) scores[winner.index] = -INFINITY;
+			} else {
+				partial[blockIdx.x*K + j] = winner;
+			}
+		}
 	}
 }
 
-__global__ void copyAndRemove(float* errorsArray, unsigned int*  _encodedPosition_d,float* _mismatch_d,const unsigned int i, const float val){
-
-	_encodedPosition_d[i]-=1;
-	if(_mismatch_d){
-		_mismatch_d[i]=errorsArray[_encodedPosition_d[i]];
-	}
-	errorsArray[_encodedPosition_d[i]]=val;
-}	
+template<unsigned K>
+void selectBatch(float* scores, unsigned size, QsCandidate* partial, unsigned blocks,
+                 QsCandidate* result, unsigned count, unsigned seed, cudaStream_t stream) {
+	selectBest<K,false><<<blocks, threads, 0, stream>>>(scores, size, partial, nullptr, K, seed);
+	gpuErrchk(cudaPeekAtLastError());
+	selectBest<K,true><<<1, threads, 0, stream>>>(scores, blocks*K, partial, result, count, seed);
+	gpuErrchk(cudaPeekAtLastError());
+}
+} // namespace
 
 __global__ void setConditionement(unsigned size, unsigned* listIndex, float* listValueAtIndex, float* realSpaceArray, unsigned nbVar, unsigned var){
 	int j = blockIdx.x * blockDim.x + threadIdx.x;
@@ -245,24 +256,19 @@ NvidiaGPUAcceleratorDevice::NvidiaGPUAcceleratorDevice(int deviceId, SharedMemor
 	:AcceleratorDevice( sharedMemoryManager, coefficientMatrix, threadRatio, withCrossMeasurement, circularTI)
 {
 	_deviceType=DT_gpuCuda;
-	// int chip,core;
-	// g2s::rdtscp(&chip, &core);
-	int numberOfDevice;
-	gpuErrchk(cudaGetDeviceCount(&numberOfDevice));
-	_deviceID=deviceId%numberOfDevice;
-	cudaSetDevice(_deviceID);
-	
-	cudaStreamCreate(&_cudaLocalStream);
-	//_cudaLocalStream=0;
-	gpuErrchk(cudaEventCreate(&_cudaEventFinal));
+	_deviceID=deviceId; // the loader already resolved and validated the selector
+	gpuErrchk(cudaSetDevice(_deviceID));
+	gpuErrchk(cudaStreamCreate(&_cudaLocalStream));
 	#pragma omp critical (createDevices)
 	{
 		_sharedMemoryManager->addDevice(this);
 	}
 	initDim();
-	gpuErrchk(cublasCreate(&_cublasHandle));
-	gpuErrchk(cublasSetStream(_cublasHandle, _cudaLocalStream));
-	gpuErrchk(cublasSetPointerMode(_cublasHandle, CUBLAS_POINTER_MODE_DEVICE));
+	_blocks = std::min(1024u, (_realSpaceSize+threads-1)/threads);
+	gpuErrchk(cudaMalloc(&_partial, batch*_blocks*sizeof(QsCandidate)));
+	gpuErrchk(cudaMalloc(&_dims, _fftSize.size()*sizeof(unsigned)));
+	gpuErrchk(cudaMalloc(&_minimum, _fftSize.size()*sizeof(int)));
+	gpuErrchk(cudaMemcpyAsync(_dims, _fftSize.data(), _fftSize.size()*sizeof(unsigned), cudaMemcpyHostToDevice, _cudaLocalStream));
 
 	gpuErrchk( cudaMalloc(&_frenquencySpaceInput,_fftSpaceSize * sizeof(cufftComplex)));
 
@@ -284,42 +290,16 @@ NvidiaGPUAcceleratorDevice::NvidiaGPUAcceleratorDevice(int deviceId, SharedMemor
 
 		gpuErrchk(cufftPlan(&_p,reverseFftSize.size(), reverseFftSize.data(),CUFFT_R2C));
 		gpuErrchk(cufftSetStream(_p,_cudaLocalStream));
-
-		if(_fftSize.size()>1){
-			unsigned reducedSize=1;
-
-			for (size_t i = 1; i < _fftSize.size()-1; ++i)
-			{
-				reducedSize*=_fftSize[i];
-			}
-
-			_reducedFftSize=reducedSize*(_fftSize.front()/2+1);
-			_reducedRealSize=reducedSize*(_fftSize.front());
-
-			gpuErrchk(cufftPlan(&_pPatchL,reverseFftSize.size()-1, reverseFftSize.data()+1,CUFFT_R2C));
-			gpuErrchk(cufftSetStream(_pPatchL,_cudaLocalStream));
-
-			gpuErrchk(cufftPlanMany(&_pPatchM, 1, reverseFftSize.data(), reverseFftSize.data(),
-				_reducedFftSize, 1, reverseFftSize.data(),
-				_reducedFftSize, 1, CUFFT_R2C, _reducedFftSize));
-			gpuErrchk(cufftSetStream(_pPatchM,_cudaLocalStream));
-
-		}
-
 	}
-	cudaEventRecord(_cudaEventFinal,_cudaLocalStream);
-	cudaEventSynchronize(_cudaEventFinal);
+	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
 }
 
+
 NvidiaGPUAcceleratorDevice::~NvidiaGPUAcceleratorDevice(){
+	gpuErrchk(cudaSetDevice(_deviceID));
 	_sharedMemoryManager->removeDevice(this);
 	gpuErrchk(cufftDestroy(_pInv));
 	gpuErrchk(cufftDestroy(_p));
-
-	if(_fftSize.size()>1){
-		gpuErrchk(cufftDestroy(_pPatchM));
-		gpuErrchk(cufftDestroy(_pPatchL));
-	}
 
 	gpuErrchk(cudaFree(_frenquencySpaceInput));
 	for (size_t i = 0; i < _frenquencySpaceOutputArray.size(); ++i)
@@ -333,25 +313,19 @@ NvidiaGPUAcceleratorDevice::~NvidiaGPUAcceleratorDevice(){
 		_realSpaceArray[i]=nullptr;
 	}
 
-	if(_encodedPosition_d){
-		gpuErrchk(cudaFree(_encodedPosition_d));
-		gpuErrchk(cudaFree(_mismatch_d));
-		_encodedPosition_d=nullptr;
-		_mismatch_d=nullptr;
-		_encodedPosition_dSize=0;	
+	gpuErrchk(cudaFree(_dims));
+	gpuErrchk(cudaFree(_minimum));
+	gpuErrchk(cudaFree(_partial));
+	if(_result){
+		gpuErrchk(cudaFree(_result));
+		gpuErrchk(cudaFreeHost(_hostResult));
 	}
 
 	if(_listValueAtIndex_d){
-			gpuErrchk(cudaFree(_listValueAtIndex_d));
-			gpuErrchk(cudaFree(_listIndex_d));
-			_listValueAtIndex_d=nullptr;
-			_listIndex_d=nullptr;
-			_listIndexSize=0;
-		}
+		gpuErrchk(cudaFree(_listValueAtIndex_d));
+		gpuErrchk(cudaFree(_listIndex_d));
+	}
 
-	gpuErrchk(cudaEventDestroy(_cudaEventFinal));
-
-	gpuErrchk(cublasDestroy(_cublasHandle));
 	if(_cudaLocalStream!=0)
 		gpuErrchk(cudaStreamDestroy(_cudaLocalStream));
 }
@@ -359,7 +333,7 @@ NvidiaGPUAcceleratorDevice::~NvidiaGPUAcceleratorDevice(){
 std::vector<g2s::spaceFrequencyMemoryAddress> NvidiaGPUAcceleratorDevice::allocAndInitSharedMemory(std::vector<void* > srcMemoryAddress, std::vector<unsigned> srcSize, std::vector<unsigned> fftSize){
 	
 	//fprintf(stderr, "alloc shared memory CPU\n");
-	cudaError_t cudaError;
+
 	unsigned fftSpaceSize=1;
 	unsigned realSpaceSize=1;
 
@@ -387,13 +361,15 @@ std::vector<g2s::spaceFrequencyMemoryAddress> NvidiaGPUAcceleratorDevice::allocA
 
 		cufftHandle p;
 			
-		cufftResult cufftError;
+
 		gpuErrchk(cufftPlan(&p,reverseFftSize.size(), reverseFftSize.data(),CUFFT_R2C));
 		gpuErrchk(cufftSetStream(p,_cudaLocalStream));
 		//FFTW_PRECISION(plan_dft_r2c)(reverseFftSize.size(), reverseFftSize.data(), (dataType_g2s*)sharedMemoryAddress.space, (cufftComplex*)sharedMemoryAddress.fft, FFTW_ESTIMATE);
 		gpuErrchk(cufftExecR2C(p, (dataType_g2s*)sharedMemoryAddress.space, (cufftComplex*)sharedMemoryAddress.fft));
 		gpuErrchk(cufftDestroy(p));
 	}
+	// Other workers on the same GPU may use these transforms on their own streams.
+	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
 	return sharedMemory;
 
 }
@@ -415,24 +391,19 @@ unsigned NvidiaGPUAcceleratorDevice::getArraySize(){
 }
 
 float NvidiaGPUAcceleratorDevice::getValueAtPosition(unsigned arrayIndex, unsigned index){
+	gpuErrchk(cudaSetDevice(_deviceID));
 	float tmp;
-	gpuErrchk(cudaMemcpyAsync(_realSpaceArray[arrayIndex]+index, &tmp, sizeof(float), cudaMemcpyDeviceToHost, _cudaLocalStream));
+	gpuErrchk(cudaMemcpyAsync(&tmp, _realSpaceArray[arrayIndex]+index, sizeof(float), cudaMemcpyDeviceToHost, _cudaLocalStream));
 	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
 	return tmp;
 }
 
-float NvidiaGPUAcceleratorDevice::getErrorAtPosition(unsigned index){	
-	float tmp;
-	gpuErrchk(cudaMemcpyAsync(_realSpaceArray.front()+index, &tmp, sizeof(float), cudaMemcpyDeviceToHost, _cudaLocalStream));
-	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
-	return tmp;
+float NvidiaGPUAcceleratorDevice::getErrorAtPosition(unsigned index){
+	return getValueAtPosition(0,index);
 }
 
-float NvidiaGPUAcceleratorDevice::getCrossErrorAtPosition(unsigned index){	
-	float tmp;
-	gpuErrchk(cudaMemcpyAsync(_realSpaceArray.back()+index, &tmp, sizeof(float), cudaMemcpyDeviceToHost, _cudaLocalStream));
-	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
-	return tmp;
+float NvidiaGPUAcceleratorDevice::getCrossErrorAtPosition(unsigned index){
+	return getValueAtPosition(_realSpaceArray.size()-1,index);
 }
 
 unsigned NvidiaGPUAcceleratorDevice::getErrorsArraySize(){
@@ -453,28 +424,19 @@ unsigned NvidiaGPUAcceleratorDevice::cvtIndexToPosition(unsigned index){
 }
 
 unsigned NvidiaGPUAcceleratorDevice::cvtPositionToIndex(unsigned position){
-
-	unsigned index=0;
-	unsigned divFactor=1;
-	for (int i = int(_fftSize.size()-1); i>=0; --i)
-	{
-		divFactor*=_srcSize[i];
-	}
-	for (int i = int(_fftSize.size()-1); i>=0; --i)
-	{
-		divFactor/=_srcSize[i];
-		index=index*_fftSize[i] + (_fftSize[i]-(position/(divFactor)+_min[i])%_srcSize[i]-1);
-	}
-	return index;
+	return g2s::qsPositionToIndex(position, _srcSize, _fftSize, _min);
 }
 
 void NvidiaGPUAcceleratorDevice::zerosFrenquencySpaceOutputArray(unsigned layer){
+	gpuErrchk(cudaSetDevice(_deviceID));
 	gpuErrchk(cudaMemsetAsync(_frenquencySpaceOutputArray[layer], 0, _fftSpaceSize * sizeof(cufftComplex), _cudaLocalStream ));
 }
 
 void NvidiaGPUAcceleratorDevice::computeFreqMismatchMap(std::vector<std::vector<int> > neighborArray, std::vector<std::vector<float> >  &neighborValueArrayVector){
 	
-	int nbVar=_coefficientMatrix[0].getNumberOfVariable();
+	const unsigned count=neighborValueArrayVector.size();
+	const unsigned nbVar=_coefficientMatrix[0].getNumberOfVariable();
+	if(_crossMeasurement) _supportFloor=g2s::qsSupportFloor(_coefficientMatrix[1], neighborValueArrayVector);
 
 	if(_listIndexSize<neighborValueArrayVector.size()){
 		if(_listValueAtIndex_d){
@@ -502,56 +464,23 @@ void NvidiaGPUAcceleratorDevice::computeFreqMismatchMap(std::vector<std::vector<
 		}
 	}
 
-	gpuErrchk(cudaMemcpyAsync(_listIndex_d, _neighborArrayFlatted.data(), sizeof(unsigned) * _neighborArrayFlatted.size(), cudaMemcpyHostToDevice, _cudaLocalStream));
-	gpuErrchk(cudaMemcpyAsync(_listValueAtIndex_d, _neighborValueArrayVectorFlatted.data(), sizeof(float) * _neighborValueArrayVectorFlatted.size(), cudaMemcpyHostToDevice, _cudaLocalStream));
+	gpuErrchk(cudaMemcpyAsync(_listIndex_d, _neighborArrayFlatted.data(), sizeof(unsigned) * count, cudaMemcpyHostToDevice, _cudaLocalStream));
+	gpuErrchk(cudaMemcpyAsync(_listValueAtIndex_d, _neighborValueArrayVectorFlatted.data(), sizeof(float) * count * nbVar, cudaMemcpyHostToDevice, _cudaLocalStream));
 
 	for (unsigned int var = 0; var <_coefficientMatrix[0].getNumberOfVariable() ; ++var)
 	{
-		bool lines[_fftSize.back()];
 
 		bool needToBeComputed=false;
 		for (size_t dataArrayIndex = 0; dataArrayIndex < _coefficientMatrix.size(); ++dataArrayIndex)
 		{
 			needToBeComputed|=_coefficientMatrix[dataArrayIndex].needVariableAlongB(var);
 		}
-		if(!needToBeComputed) return;
+		if(!needToBeComputed) continue;
 
 		gpuErrchk(cudaMemsetAsync(_realSpaceArray[0],0,sizeof(dataType_g2s) * _realSpaceSize, _cudaLocalStream ));
-		gpuErrchk(cudaMemsetAsync(_frenquencySpaceInput,0,_fftSpaceSize * sizeof(cufftComplex), _cudaLocalStream ));
-		
-		// for (int j = 0; j < _neighborArrayFlatted.size(); ++j)
-		// {
-		// 	printf("%d ==> %d\n",j,  _neighborArrayFlatted[j]);
-		// }
-
-		setConditionement<<<(_neighborArrayFlatted.size()+256-1)/256, 256,0, _cudaLocalStream >>>(_neighborArrayFlatted.size(), _listIndex_d, _listValueAtIndex_d, _realSpaceArray[0], nbVar, var);
+		setConditionement<<<(count+255)/256, 256,0, _cudaLocalStream >>>(count, _listIndex_d, _listValueAtIndex_d, _realSpaceArray[0], nbVar, var);
 		gpuErrchk(cudaPeekAtLastError());
-
-		for (size_t i = 0; i < neighborArray.size(); ++i)
-		{
-			lines[neighborArray[i].back()]=true;
-		}
-
-		bool patialFFT=false;
-
-		#ifdef PARTIAL_FFT
-		//patialFFT=true;
-		#endif
-
-		cufftResult cufftError;
-		if(patialFFT && (_fftSize.size()>1)){
-			
-			for (unsigned int i = 0; i < _fftSize.back(); ++i)
-			{
-				if(lines[i]){
-					gpuErrchk(cufftExecR2C(_pPatchL, _realSpaceArray[0]+i*_reducedRealSize, _frenquencySpaceInput+i*_reducedFftSize));
-				}
-			}
-			gpuErrchk(cufftExecC2C(_p, _frenquencySpaceInput, _frenquencySpaceInput, CUFFT_FORWARD));
-		}else{
-			gpuErrchk(cufftExecR2C(_p, _realSpaceArray[0], _frenquencySpaceInput));
-		}
-
+		gpuErrchk(cufftExecR2C(_p, _realSpaceArray[0], _frenquencySpaceInput));
 
 		for (size_t dataArrayIndex = 0; dataArrayIndex < _coefficientMatrix.size(); ++dataArrayIndex)
 		{
@@ -624,6 +553,7 @@ void NvidiaGPUAcceleratorDevice::computeRealMissmatchAndRemoveWrongPattern(float
 
 
 void NvidiaGPUAcceleratorDevice::maskLayerWithVariable(unsigned layer, unsigned variable){
+	gpuErrchk(cudaSetDevice(_deviceID));
 	int deltaCross=0;
 	for (int k = int(_min.size())-1; k >=0; k--)
 	{
@@ -641,96 +571,60 @@ void NvidiaGPUAcceleratorDevice::maskLayerWithVariable(unsigned layer, unsigned 
 		}
 	}
 
-	updateMask<<<(_realSpaceSize+255)/256, 256, 0, _cudaLocalStream >>>(_realSpaceArray[layer],(dataType_g2s*)_srcCplx[convertedVariable].space, _realSpaceSize,deltaCross);
+	if (_circularTI)
+		gpuErrchk(cudaMemcpyAsync(_minimum, _min.data(), _min.size()*sizeof(int), cudaMemcpyHostToDevice, _cudaLocalStream));
+	updateMask<<<(_realSpaceSize+255)/256, 256, 0, _cudaLocalStream >>>(_realSpaceArray[layer],
+		static_cast<const float*>(_srcCplx[convertedVariable].space), _realSpaceSize, deltaCross,
+		_dims, _minimum, _circularTI ? _fftSize.size() : 0);
 	gpuErrchk(cudaPeekAtLastError());
-
-	//TODO : to remove missing data point
-	// for (unsigned int i = 0; i < _realSpaceSize; ++i){
-	// 	_realSpaceArray[layer][i]*=((dataType_g2s*)_srcCplx[convertedVariable].space)[(i+deltaCross)%_realSpaceSize];
-
-	// 	//-((1.f-[j])*1.1f)*FLT_MAX);
-	// }
 }
 
 void NvidiaGPUAcceleratorDevice::setValueInErrorArrayWithRadius(unsigned position, float value, float radius){
-	//TODO, write a kernel for that
-	// float* errorsArray=getErrorsArray();
-	// #pragma omp simd
-	// for (unsigned int j = 0; j < getErrorsArraySize(); ++j)
-	// {
-	// 	unsigned delta=std::abs(int(j)-int(position));
-	// 	std::vector<unsigned> relativeCoordinates(_fftSize.size());
-	// 	for (int i = int(_fftSize.size()-1); i>=0; --i)
-	// 	{
-	// 		relativeCoordinates[i]=delta%_fftSize[i];
-	// 		delta/=_srcSize[i];
-	// 	}
-
-	// 	float distance=0;
-	// 	for (int i = 0; i < _fftSize.size(); ++i)
-	// 	{
-	// 		distance+=std::min(_fftSize[i]-relativeCoordinates[i],relativeCoordinates[i]);
-	// 	}
-
-	// 	if(distance<=radius*radius)
-	// 		errorsArray[j]=value;
-	// }
-}
-
-
-void NvidiaGPUAcceleratorDevice::setValueInErrorArray(unsigned position, float value){
-	
-	float* errorsArray=_realSpaceArray.front();
-	errorsArray[position]=value;
-}
-
-void NvidiaGPUAcceleratorDevice::compensateMissingData(){
-	
-	float* errorsArray=_realSpaceArray.front();
-	float* crossErrorsArray=_realSpaceArray.back();
-	unsigned sizeArray=getErrorsArraySize();
-
-	compensateMissingDatakernel<<<(_realSpaceSize+255)/256, 256, 0, _cudaLocalStream >>>(errorsArray, crossErrorsArray, _realSpaceSize,-INFINITY);
+	gpuErrchk(cudaSetDevice(_deviceID));
+	maskRadius<<<(_realSpaceSize+255)/256, 256, 0, _cudaLocalStream>>>(_realSpaceArray.front(), _realSpaceSize,
+		position, value, radius*radius, _dims, _fftSize.size(), _circularTI);
 	gpuErrchk(cudaPeekAtLastError());
 }
 
-void NvidiaGPUAcceleratorDevice::searchKBiggest(float* errors,unsigned *encodedPosition, unsigned extendK, float seed){
-	
-	float* errorsArray=_realSpaceArray.front();
-	unsigned sizeArray=getErrorsArraySize();
+void NvidiaGPUAcceleratorDevice::setValueInErrorArray(unsigned position, float value){
+	gpuErrchk(cudaSetDevice(_deviceID));
+	if(position>=_realSpaceSize) return;
+	setScore<<<1,1,0,_cudaLocalStream>>>(_realSpaceArray.front(), position, value);
+	gpuErrchk(cudaPeekAtLastError());
+}
 
-	if(_encodedPosition_dSize<extendK)
-	{
-		if(_encodedPosition_d!=nullptr)
-		{
-			gpuErrchk(cudaFree(_encodedPosition_d));
-			gpuErrchk(cudaFree(_mismatch_d));
-			_encodedPosition_d=nullptr;
-			_encodedPosition_dSize=0;
+void NvidiaGPUAcceleratorDevice::compensateMissingData(){
+	gpuErrchk(cudaSetDevice(_deviceID));
+	compensateMissingDatakernel<<<(_realSpaceSize+255)/256, 256, 0, _cudaLocalStream >>>(
+		_realSpaceArray.front(), _realSpaceArray.back(), _realSpaceSize, _supportFloor);
+	gpuErrchk(cudaPeekAtLastError());
+}
+
+void NvidiaGPUAcceleratorDevice::searchKBiggest(float* errors, unsigned* encodedPosition, unsigned extendK, float seed){
+	gpuErrchk(cudaSetDevice(_deviceID));
+	if(!extendK) return;
+	if(_resultCapacity < extendK){
+		if(_result){
+			gpuErrchk(cudaFree(_result));
+			gpuErrchk(cudaFreeHost(_hostResult));
 		}
-		gpuErrchk(cudaMalloc(&_encodedPosition_d,extendK*sizeof(unsigned int)));
-		gpuErrchk(cudaMalloc(&_mismatch_d,extendK*sizeof(unsigned int)));
-		_encodedPosition_dSize=extendK;
-	};
-
-	for (int i = 0; i < extendK; ++i)
-	{
-
-		gpuErrchk(cublasIsamin(_cublasHandle, sizeArray, errorsArray, 1, ((int*)_encodedPosition_d)+i));
-		copyAndRemove<<<1,1,0,_cudaLocalStream>>>(errorsArray,_encodedPosition_d,_mismatch_d,i,-INFINITY);
-		gpuErrchk(cudaPeekAtLastError());
+		gpuErrchk(cudaMalloc(&_result, extendK*sizeof(QsCandidate)));
+		gpuErrchk(cudaMallocHost(&_hostResult, extendK*sizeof(QsCandidate)));
+		_resultCapacity=extendK;
 	}
-
-	gpuErrchk(cudaMemcpyAsync(encodedPosition, _encodedPosition_d, extendK*sizeof(unsigned int), cudaMemcpyDeviceToHost, _cudaLocalStream));
-	gpuErrchk(cudaMemcpyAsync(errors, _mismatch_d, extendK*sizeof(float), cudaMemcpyDeviceToHost, _cudaLocalStream));
-	gpuErrchk(cudaEventRecord(_cudaEventFinal,_cudaLocalStream));
-	gpuErrchk(cudaEventSynchronize(_cudaEventFinal));
-	// gpuErrchk(cudaDeviceSynchronize());
-	// for (int i = 0; i < extendK; ++i)
-	// {
-	// 	encodedPosition[i]=1;
-	// 	errors[i]=0;
-	// }
-	
-
+	unsigned key;
+	std::memcpy(&key, &seed, sizeof(key));
+	for(unsigned offset=0; offset<extendK; offset+=batch){
+		const unsigned count=std::min(batch,extendK-offset);
+		if(count<=2)
+			selectBatch<2>(_realSpaceArray.front(),_realSpaceSize,_partial,_blocks,_result+offset,count,key,_cudaLocalStream);
+		else
+			selectBatch<batch>(_realSpaceArray.front(),_realSpaceSize,_partial,_blocks,_result+offset,count,key,_cudaLocalStream);
+	}
+	gpuErrchk(cudaMemcpyAsync(_hostResult, _result, extendK*sizeof(QsCandidate), cudaMemcpyDeviceToHost, _cudaLocalStream));
+	gpuErrchk(cudaStreamSynchronize(_cudaLocalStream));
+	for(unsigned i=0; i<extendK; ++i){
+		errors[i]=_hostResult[i].score;
+		encodedPosition[i]=_hostResult[i].index;
+	}
 }

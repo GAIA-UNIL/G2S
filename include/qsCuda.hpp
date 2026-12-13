@@ -54,11 +54,12 @@ inline bool loadQsCuda(const std::multimap<std::string, std::string>& args, FILE
 	}
 	auto getCount = reinterpret_cast<void (*)(int*)>(dlsym(library, "g2s_cudaGetDeviceCount"));
 	factory = reinterpret_cast<Factory>(dlsym(library, "c_NvidiaGPUAcceleratorDevice"));
-	if(!getCount || !factory) {
-		fprintf(report, "-W_CUDA: incompatible g2s_cuda.so\n");
+	// Older plugins minimize magnitude and cannot rank the raw signed QS maps.
+	auto scoreVersion = reinterpret_cast<int (*)()>(dlsym(library, "g2s_cudaQsScoreVersion"));
+	if(!getCount || !factory || !scoreVersion || scoreVersion() != 2) {
+		fprintf(report, "-W_CUDA: incompatible g2s_cuda.so. Rebuild QS and its CUDA plugin together.\n");
 		return false;
 	}
-	// Older plugins still support numeric selectors.
 	auto getUuid = reinterpret_cast<CudaGetUuid>(dlsym(library, "g2s_cudaGetDeviceUUID"));
 	int count = 0;
 	getCount(&count);

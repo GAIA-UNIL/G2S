@@ -504,7 +504,7 @@ class DataImage{
 			{
 				for (unsigned int k = 0; k < currentKernel.dataSize()/currentKernel._nbVariable; ++k)
 				{
-					kernel._data[k*kernel._nbVariable+currentPosition]=currentKernel._data[k*currentKernel._nbVariable+i];
+					kernel._data[k*kernel._nbVariable+currentPosition]=currentKernel._data[k*currentKernel._nbVariable+(i%currentKernel._nbVariable)];
 				}
 				currentPosition++;
 			}
@@ -575,6 +575,7 @@ class DataImage{
 							output[i][k]._data[newIndex] = (_data[j] == categoriesValues[categoriesValuesIndex][k]);
 						}
 					}
+					++categoriesValuesIndex;
 				}
 				if(needCrossMeasurement){
 					output[i].push_back(g2s::DataImage(fftSize.size(),fftSize.data(),1));
@@ -614,6 +615,7 @@ class DataImage{
 							marginal[i][k]+=(_data[j] == categoriesValues[categoriesValuesIndex][k]);
 						}
 					}
+					++categoriesValuesIndex;
 				}
 			}
 
@@ -642,8 +644,8 @@ class DataImage{
 			g2s::OperationMatrix regular(numberOfSubVariable);
 			g2s::OperationMatrix XMeasurement(numberOfSubVariable);
 
-			std::vector<std::vector<conversionType> > conversionTypeVectorConstRegular(_nbVariable);
-			std::vector<std::vector<float> > conversionCoefVectorConstRegular(_nbVariable);
+			std::vector<std::vector<conversionType> > conversionTypeVectorConstRegular(numberOfSubVariable);
+			std::vector<std::vector<float> > conversionCoefVectorConstRegular(numberOfSubVariable);
 			std::vector<std::vector<conversionType> > conversionTypeVectorConstXMeasurement(_nbVariable);
 			std::vector<std::vector<float> > conversionCoefVectorConstXMeasurement(_nbVariable);
 
@@ -668,8 +670,8 @@ class DataImage{
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition-2,1.f);
 						subVariablePosition+=1;
 					}else{
-						conversionTypeVectorConstRegular[i].push_back(P2);
-						conversionCoefVectorConstRegular[i].push_back(-1.f);
+						conversionTypeVectorConstRegular[conversionTypeVectorMainVector.size()].push_back(P2);
+						conversionCoefVectorConstRegular[conversionTypeVectorMainVector.size()].push_back(-1.f);
 					}
 					conversionTypeVectorMainVector.push_back(convType);
 				}
@@ -685,12 +687,12 @@ class DataImage{
 						conversionTypeVectorMainVector.push_back(convType);
 					}
 					if(forXMeasurement){
-						std::vector<conversionType> convType;
-						convType.push_back(P0);
+						// The mask is another power of the last indicator, not an
+						// extra input column. All indicators share the same validity.
+						conversionTypeVectorMainVector.back().push_back(P0);
 						regular.setVariableAt(subVariablePosition,subVariablePosition,-1.f);
 						XMeasurement.setVariableAt(subVariablePosition,subVariablePosition,1.f);
 						subVariablePosition+=1;
-						conversionTypeVectorMainVector.push_back(convType);
 					}
 					categoriesValuesIndex++;
 				}
@@ -698,6 +700,8 @@ class DataImage{
 			coefficientMatrix.push_back(regular);
 			if(forXMeasurement)coefficientMatrix.push_back(XMeasurement);
 
+			conversionTypeVectorConstRegular.resize(conversionTypeVectorMainVector.size());
+			conversionCoefVectorConstRegular.resize(conversionTypeVectorMainVector.size());
 			conversionTypeVectorConstVector.push_back(conversionTypeVectorConstRegular);
 			//conversionTypeVectorConstVector.push_back(std::vector<std::vector<conversionType> >(_nbVariable));
 			//conversionTypeVectorConstVector.push_back(conversionTypeVectorConstXMeasurement);
