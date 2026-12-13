@@ -221,19 +221,9 @@ int main(int argc, char const *argv[]) {
 	arg.erase("-kvi");
 
 	// output
-	if (arg.count("-o") == 1)
-	{
-		outputFilename=arg.find("-o")->second;
-	}else{
-		outputFilename=std::to_string(uniqueID);
-		outputIndexFilename=std::string("id_")+std::to_string(uniqueID);
-	}
+	if(arg.count("-o")==1) outputFilename=arg.find("-o")->second;
 	arg.erase("-o");
-
-	if (arg.count("-oi") == 1)
-	{
-		outputIndexFilename=arg.find("-oi")->second;
-	}
+	if(arg.count("-oi")==1) outputIndexFilename=arg.find("-oi")->second;
 	arg.erase("-oi");
 
 	unsigned interval=0;
@@ -883,8 +873,8 @@ int main(int argc, char const *argv[]) {
 	g2s::reporting::logParameter(reportFile, "force_simulation", g2s::reporting::boolString(forceSimulation));
 	g2s::reporting::logParameter(reportFile, "use_padded_domain", g2s::reporting::boolString(usePaddedDomain));
 	g2s::reporting::logParameter(reportFile, "halo_dims", g2s::reporting::joinUnsignedVector(spatialPadding, ","));
-	g2s::reporting::logParameter(reportFile, "output_image", outputFilename);
-	g2s::reporting::logParameter(reportFile, "output_index", outputIndexFilename);
+	g2s::reporting::logParameter(reportFile, "output_image", g2s::reporting::outputName(uniqueID,1));
+	g2s::reporting::logParameter(reportFile, "output_index", g2s::reporting::outputName(uniqueID,2));
 	g2s::reporting::logParameter(reportFile, "simulation_path_size", std::to_string((unsigned long long)simulationPathSize));
 
 	importDataIndex=(unsigned*)id._data;
@@ -979,27 +969,11 @@ int main(int argc, char const *argv[]) {
 	if(usePaddedDomain){
 		g2s::DataImage croppedId=qs_padding_utils::cropDataImageCenter(id,spatialPadding,outputDims);
 		g2s::DataImage croppedDI=qs_padding_utils::cropDataImageCenter(DI,spatialPadding,outputDims);
-		croppedId.write(outputIndexFilename);
-		croppedDI.write(outputFilename);
-		croppedId.write(std::string("im_2_")+std::to_string(uniqueID));
-		croppedDI.write(std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-		g2s::reporting::logOutput(reportFile, "index_image", outputIndexFilename, croppedId);
-		g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, croppedDI);
-		g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), croppedId);
-		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), croppedDI);
+		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",croppedId,outputIndexFilename);
+		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",croppedDI,outputFilename);
 	}else{
-		id.write(outputIndexFilename);
-		DI.write(outputFilename);
-		id.write(std::string("im_2_")+std::to_string(uniqueID));
-		DI.write(std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-		g2s::reporting::logOutput(reportFile, "index_image", outputIndexFilename, id);
-		g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, DI);
-		g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), id);
-		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), DI);
+		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
+		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
 	}
 
 	free(seedForIndex);

@@ -16,7 +16,14 @@
 */
 
 #include "DataImage.hpp"
-#include "picosha2.h"
+#ifndef G2S_BROWSER_BUILD
+#include "cacheKey.hpp"
+#ifndef _WIN32
+#include "cacheStorage.hpp"
+#endif
+#endif
+#include <cerrno>
+#include <sys/stat.h>
 #include <vector>
 #if defined(_WIN32)
   #include <io.h>
@@ -91,12 +98,25 @@ char* copyValidatedRaw(const std::vector<char>& data, size_t* outSize){
 }
 }
 
-void createLink(char* outputFullFilename, char* fullFilename){
-	#ifndef _WIN32
-	(void)symlink(outputFullFilename, fullFilename);
-	#endif
+#ifndef G2S_BROWSER_BUILD
+void createLink(const std::string& target, const std::string& name){
+#ifndef _WIN32
+	if(name==target || symlink(target.c_str(),name.c_str())==0) return;
+	// Repeated CLI job IDs and autosave names may already point to an older
+	// result. Replace links only, never a regular payload.
+	struct stat info;
+	if(errno==EEXIST && lstat(name.c_str(),&info)==0 && S_ISLNK(info.st_mode)){
+		const std::string temp=name+".tmp."+std::to_string(getpid());
+		if(symlink(target.c_str(),temp.c_str())==0){
+			if(rename(temp.c_str(),name.c_str())==0) return;
+			unlink(temp.c_str());
+		}
+	}
+	fprintf(stderr,"unable to link output '%s': %s\n",name.c_str(),strerror(errno));
+#endif
 }
 
+#endif
 
 char* loadRawData(const char * hash, size_t* outSize){
 	char filename[4096];
@@ -123,43 +143,25 @@ char* loadRawData(const char * hash, size_t* outSize){
 	return nullptr;
 }
 
-char* writeRawData(char* data, bool compresed){
+#ifndef G2S_BROWSER_BUILD
+char* writeRawData(char* data, bool compressed, g2s::GzipLevel level){
 	if(!data) return nullptr;
-	size_t fullSize=*((size_t*)data);
-	if(!g2s::DataImage::validateSerializedData(data, fullSize)) return nullptr;
-	std::vector<unsigned char> hash(32);
-	picosha2::hash256((unsigned char*)data, ((unsigned char*)data)+fullSize, hash.begin(), hash.end());
-
-	char* hashInHexa=(char*)malloc(65);
-	memset(hashInHexa,0,65);
-	for (int i = 0; i < 32; ++i)
-	{
-		snprintf(hashInHexa+2*i,65-2*i,"%02x",hash.data()[i]);
+	const size_t fullSize=*reinterpret_cast<const size_t*>(data);
+	if(!g2s::DataImage::validateSerializedData(data,fullSize)) return nullptr;
+	const auto key=g2s::cache::contentKey(data,fullSize,g2s::cache::Algorithm::XXH3_128);
+	const std::string base=std::string("/tmp/G2S/data/")+key.data()+".bgrid";
+#ifndef _WIN32
+	const std::string path=base+(compressed ? ".gz" : "");
+	if(g2s::cache::storePayload(path.c_str(),data,fullSize,false,compressed,level)<0){
+		fprintf(stderr,"unable to store image '%s'\n",path.c_str());
+		return nullptr;
 	}
-	//fprintf(stderr, "%s\n", hashInHexa);
-
-	char filename[4096];
-
-	#ifndef _WIN32
-	if(compresed) {
-		snprintf(filename,4096,"/tmp/G2S/data/%s.bgrid.gz",hashInHexa);
-
-		gzFile dataFile=gzopen(filename,"wb");
-		if(dataFile) {
-			gzwrite (dataFile, data, fullSize);
-			gzclose(dataFile);
-		}
-	}
-	else 
-	#endif
-	{
-			snprintf(filename,4096,"/tmp/G2S/data/%s.bgrid",hashInHexa);
-
-		FILE* dataFile=fopen(filename,"wb");
-		if(dataFile) {
-			fwrite (data, 1, fullSize, dataFile);
-			fclose(dataFile);
-		}
-	}
-	return hashInHexa;
+	return strdup(key.data());
+#else
+	FILE* file=fopen(base.c_str(),"wb");
+	if(!file) return nullptr;
+	const bool ok=fwrite(data,1,fullSize,file)==fullSize;
+	return fclose(file)==0 && ok ? _strdup(key.data()) : nullptr;
+#endif
 }
+#endif

@@ -12,7 +12,8 @@
 #include <Rcpp.h>
 
 #include "protocol.hpp"
-#include "picosha2.h"
+#include "jobPolling.hpp"
+#include "cacheKey.hpp"
 #include "DataImage.hpp"
 
 typedef unsigned jobIdType;
@@ -95,7 +96,6 @@ inline void sendKill(zmq::socket_t &socket, jobIdType id){
 inline std::string uploadData(zmq::socket_t &socket, Rcpp::RObject* prh, Rcpp::RObject* variableTypeArray=nullptr){
 
 	bool withTimeout=false;
-	char sourceName[65]={0};
 	Rcpp::NumericVector arrayRcpp=Rcpp::as<Rcpp::NumericVector>(*prh);
 	
 	int dataSize=arrayRcpp.size();
@@ -143,8 +143,8 @@ inline std::string uploadData(zmq::socket_t &socket, Rcpp::RObject* prh, Rcpp::R
 
 	char* rawData=image.serialize();
 	size_t fullsize=*((size_t*)rawData);
-	std::vector<unsigned char> hash(32);
-	picosha2::hash256((unsigned char*)rawData, ((unsigned char*)rawData)+fullsize, hash.begin(), hash.end());
+	// This older binding speaks version 1 without a capability probe.
+	const auto key=g2s::cache::contentKey(rawData,fullsize,g2s::cache::Algorithm::SHA256);
 
 	//check existance
 	infoContainer task;
@@ -154,16 +154,9 @@ inline std::string uploadData(zmq::socket_t &socket, Rcpp::RObject* prh, Rcpp::R
 	zmq::message_t request( sizeof(infoContainer) + 64 * sizeof(unsigned char));
 	char * positionInTheStream=(char*)request.data();
 
-	char hashInHexa[65]={0};
-	for (int i = 0; i < 32; ++i)
-	{
-		sprintf(hashInHexa+2*i,"%02x",hash.data()[i]);
-	}
-	memcpy(sourceName,hashInHexa,65*sizeof(char));
-
 	memcpy (positionInTheStream, &task, sizeof(infoContainer));
 	positionInTheStream+=sizeof(infoContainer);
-	memcpy (positionInTheStream, hashInHexa, 64 * sizeof(unsigned char));
+	memcpy (positionInTheStream, key.data(), 64 * sizeof(unsigned char));
 	positionInTheStream+=64 * sizeof(unsigned char);
 
 	if(!socket.send (request) && withTimeout){
@@ -192,7 +185,7 @@ inline std::string uploadData(zmq::socket_t &socket, Rcpp::RObject* prh, Rcpp::R
 
 		memcpy (positionInTheStream, &task, sizeof(infoContainer));
 		positionInTheStream+=sizeof(infoContainer);
-		memcpy (positionInTheStream, hashInHexa, 64 * sizeof(unsigned char));
+		memcpy (positionInTheStream, key.data(), 64 * sizeof(unsigned char));
 		positionInTheStream+=64 * sizeof(unsigned char);
 		memcpy (positionInTheStream, rawData, fullsize);
 		positionInTheStream+=fullsize;
@@ -221,7 +214,7 @@ inline std::string uploadData(zmq::socket_t &socket, Rcpp::RObject* prh, Rcpp::R
 	//clean
 	free(rawData);
 
-	return std::string(sourceName);
+	return std::string(key.data());
 }
 
 inline std::vector<std::vector<std::string> > lookForUpload(zmq::socket_t &socket, Rcpp::List args){
@@ -574,7 +567,7 @@ void RFunctionWork( Rcpp::List args, std::atomic<bool> &done, std::vector<Rcpp::
 	float lastProgression=-1.f;
 
 	char nameFile[65]={0};
-	sprintf(nameFile,"%u",id);
+	sprintf(nameFile,"im_1_%u",id);
 	setbuf(stdout, NULL);
 
 	if(kill) done=true;
@@ -582,15 +575,16 @@ void RFunctionWork( Rcpp::List args, std::atomic<bool> &done, std::vector<Rcpp::
 	if(!stop && !done && !silentMode) {
 		printf("progres %.3f%%",0/1000. );
 	}
+	g2s::JobPolling polling;
 	while(!stop) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(600));
+		polling.waitForNextCheck();
 		if(done) {
 			sendKill(socket, id);
 			stop=true;
 			continue;
 		}
 		// status
-		{
+		if(!waitAndDownload || (!silentMode && polling.progressDue())){
 			infoContainer task;
 			task.version=1;
 			task.task=PROGESSION;
@@ -711,11 +705,11 @@ void RFunctionWork( Rcpp::List args, std::atomic<bool> &done, std::vector<Rcpp::
 	char nameFile_local[65]={0};
 	std::vector<std::string> prefix;
 	std::vector<float> isInteger;
-	prefix.push_back("id_");
+	prefix.push_back("im_2_");
 	isInteger.push_back(true);
-	prefix.push_back("nw_");
+	prefix.push_back("im_3_");
 	isInteger.push_back(false);
-	prefix.push_back("path_");
+	prefix.push_back("im_4_");
 	isInteger.push_back(true);
 
 

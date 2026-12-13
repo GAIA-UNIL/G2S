@@ -1,7 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.1.0 (unreleased)
 
+- Added header-only XXH3-128 cache keys for image and JSON uploads and native output files. The shared interfaces negotiate SHA-256 compatibility with older servers.
+- Use gzip level 1 for new native index maps. Other compressed images retain the default gzip setting.
+- Check completion every 50 ms in native clients while keeping progress and log refreshes at 600 ms and collecting the final update.
+- Removed duplicate output writes and the automatic numeric, `id_`, `nw_` and `path_` aliases. Use numbered `im_<position>_<job>` artifacts or explicit CLI aliases. Positional interface returns remain available.
 - Added native Echo Sampling (`es`) for continuous or categorical 2D and 3D grids, with source maps, hard conditioning and the common vector simulation scheduler.
 - Aligned the vector path optimization prepass with the traversal for externally supplied path ranks. Samplers can now opt into handling empty neighborhoods.
 

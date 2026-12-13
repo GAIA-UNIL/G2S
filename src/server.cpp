@@ -534,6 +534,7 @@ int main(int argc, char const *argv[]) {
 					case SERVER_STATUS :
 						{
 							int status=SERVER_TYPE+1; // (1 everything is ok)
+							if(infoRequest.version==G2S_STATUS_CAPABILITIES_VERSION) status|=G2S_STATUS_XXH3_128;
 							sendIntReply(status);
 							break;
 						}

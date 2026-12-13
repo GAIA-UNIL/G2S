@@ -15,6 +15,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+// Only the internal version-2 SERVER_STATUS probe requests capability bits.
+// Version-1 status queries keep returning the original server type.
+constexpr int G2S_STATUS_CAPABILITIES_VERSION=2;
+constexpr int G2S_STATUS_XXH3_128=1<<16;
+
 enum taskType{
     JOB=1,
     UPLOAD=2,

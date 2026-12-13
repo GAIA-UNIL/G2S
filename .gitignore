@@ -59,6 +59,7 @@ g2s_server*.log
 
 # Generated local-only DataImage binary data files
 *.bgrid
+*.bgrid.gz
 build/c++-build/*
 !build/c++-build/Makefile
 !build/c++-build/*.sh
@@ -122,6 +123,7 @@ build/algosName.config
 _site
 Gemfile.lock
 build/python-build/g2s/_version.py
+/build/rpkg-build/g2s/DESCRIPTION
 # Auto-fetched by build/Makefile if include/zmq.hpp is missing
 include/zmq.hpp
 include/zmq.hpp.tmp
@@ -158,3 +160,7 @@ change_odc.md
 /build/fftw-simd/install/
 /test/echo_sampling/out/
 /test/qs_kernels/out/
+/test/cache_io/out/
+
+# Machine-specific timing reports and traces
+/benchmark/out/

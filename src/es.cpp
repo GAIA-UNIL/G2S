@@ -127,8 +127,8 @@ void run(Args& args,FILE* report,jobIdType id) {
 	const double requested=jobs==std::floor(jobs) ? jobs : std::max(1.,std::floor(jobs*available));
 	if(requested>65535) throw std::invalid_argument("Too many threads requested");
 	const unsigned threads=unsigned(requested);
-	const auto out=option(args,"-o",std::to_string(id));
-	const auto indexOut=option(args,"-oi","id_"+std::to_string(id));
+	const auto out=option(args,"-o");
+	const auto indexOut=option(args,"-oi");
 	const auto kernelName=option(args,"-ki"), pathName=option(args,"-sp"), tableName=option(args,"-kcoh");
 	std::vector<Image> tis,kernels;
 	tis.push_back(load(report,"-ti",option(args,"-ti")));
@@ -221,15 +221,8 @@ void run(Args& args,FILE* report,jobIdType id) {
 	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
 	fprintf(report,"computation time: %.0f ms\n",ms);
 	g2s::reporting::recordMetric(report,"duration_ms",std::to_string(ms));
-	const std::string first="im_1_"+std::to_string(id), second="im_2_"+std::to_string(id);
-	di.write(out);
-	indexMap.write(indexOut);
-	di.write(first);
-	indexMap.write(second);
-	g2s::reporting::recordOutputDescriptor(report,1,"simulation",first);
-	g2s::reporting::recordOutputDescriptor(report,2,"indexmap",second);
-	g2s::reporting::logOutput(report,"simulation_image",out,di);
-	g2s::reporting::logOutput(report,"index_image",indexOut,indexMap);
+	g2s::reporting::writeOutput(report,id,1,"simulation",di,out);
+	g2s::reporting::writeOutput(report,id,2,"indexmap",indexMap,indexOut);
 	g2s::reporting::markFinished(report,ms);
 }
 } // namespace
