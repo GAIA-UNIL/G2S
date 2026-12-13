@@ -44,11 +44,9 @@ typedef unsigned jobIdType;
 #ifdef WITH_OPENCL
 #include "OpenCLGPUDevice.hpp"
 #endif
-// #ifdef WITH_CUDA
-// 	#include <cuda_runtime.h>
-// 	#include "NvidiaGPUAcceleratorDevice.hpp"
-// #endif // WITH_CUDA
-#include <dlfcn.h>
+#ifdef WITH_CUDA
+#include "qsCuda.hpp"
+#endif
 
 
 #include "CPUThreadAcceleratorDevice.hpp"
@@ -858,7 +856,6 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	}
 	arg.erase("-W_GPU");
 
-	bool withCUDA=false;
 	bool cudaRequested=(arg.count("-W_CUDA") >= 1);
 	std::vector<int> cudaDeviceList;
 
@@ -868,44 +865,10 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	#ifdef WITH_CUDA
 	void* g2s_cudaLibrary_handle=nullptr;
 
-	if ((arg.count("-W_CUDA") >= 1))
-	{
-		g2s_cudaLibrary_handle = dlopen("./g2s_cuda.so", RTLD_LAZY);
-		if(g2s_cudaLibrary_handle){
-			withCUDA=true;
-			typedef void (*g2s_cudaGetDeviceCount_t)(int *);
-			g2s_cudaGetDeviceCount_t g2s_cudaGetDeviceCount = reinterpret_cast<g2s_cudaGetDeviceCount_t>(dlsym(g2s_cudaLibrary_handle, "g2s_cudaGetDeviceCount"));
-			if(!g2s_cudaGetDeviceCount){
-				fprintf(reportFile, "could not load g2s_cudaGetDeviceCount\n");
-				withCUDA=false;
-			}
-
-			NvidiaGPUAcceleratorDevice = reinterpret_cast<c_NvidiaGPUAcceleratorDevice_t>(dlsym(g2s_cudaLibrary_handle, "c_NvidiaGPUAcceleratorDevice"));
-			if(!NvidiaGPUAcceleratorDevice){
-				fprintf(reportFile, "could not load NvidiaGPUAcceleratorDevice\n");
-				withCUDA=false;
-			}
-
-			int cudaDeviceAvailable=0;
-			if(g2s_cudaGetDeviceCount){
-				g2s_cudaGetDeviceCount(&cudaDeviceAvailable);
-			}
-			std::multimap<std::string, std::string>::iterator deviceString=arg.lower_bound("-W_CUDA");
-			if(deviceString==arg.upper_bound("-W_CUDA")){
-				for (int i = 0; i < cudaDeviceAvailable; ++i)
-				{
-					cudaDeviceList.push_back(i);
-				}
-			}
-			while(deviceString!=arg.upper_bound("-W_CUDA")){
-				int deviceId=atoi((deviceString->second).c_str());
-				cudaDeviceList.push_back(deviceId);
-				deviceString++;
-			}	
-		}else{
-			std::cout << "Could not load g2s_cuda.so" << '\n';
-			fprintf(stderr, "dlopen failed: %s\n", dlerror());
-		}
+	if (arg.count("-W_CUDA") && !g2s::loadQsCuda(arg, reportFile, g2s_cudaLibrary_handle,
+			NvidiaGPUAcceleratorDevice, cudaDeviceList)) {
+		if(g2s_cudaLibrary_handle) dlclose(g2s_cudaLibrary_handle);
+		return 1;
 	}
 	arg.erase("-W_CUDA");
 	#endif

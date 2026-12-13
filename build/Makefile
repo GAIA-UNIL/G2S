@@ -106,7 +106,7 @@ ifeq ($(dosentSupportOMP),1)
 	export LDFLAGS += -fopenmp
 endif
 
-dosentSupportCUDA:= $(shell command -v nvcc; echo $$? )
+dosentSupportCUDA:= $(shell command -v $(NVCC) >/dev/null; echo $$? )
 ifeq ($(dosentSupportCUDA),0)
 	#export ExtraDevice+= NvidiaGPUAcceleratorDevice.o
 	export CFLAGS+= -DWITH_CUDA

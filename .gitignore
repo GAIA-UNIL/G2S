@@ -158,3 +158,4 @@ change_odc.md
 /build/fftw-simd/install/
 /test/echo_sampling/out/
 /test/qs_kernels/out/
+/test/qs_cuda/out/

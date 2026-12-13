@@ -18,6 +18,15 @@
 - the second part is composed of different interfaces that communicate with the server through ZeroMQ. Interfaces can be added for each software. Similarly, G2S can be extended for any other geostatistical simulation algorithm.
 
 Currently the **G2S** interface is available for *MATLAB* and *Python*. **G2S** is provided with **QS** (QuickSampling), **AS** (Anchor Sampling), native **DS** (Direct Sampling), **ES** (Echo Sampling), and **NDS** (Narrow Distribution Selection).
+
+### Selecting CUDA devices in QS and AutoQS
+
+With a CUDA build, pass a zero-based device index or a full GPU UUID from `nvidia-smi -L` to `-W_CUDA`. You can mix them in one call, for example `'-W_CUDA', 'GPU-ab112233-4455-6677-8899-aabbccddeeff', 0`. Replace the example UUID with your own. The `GPU-` prefix is optional and matching ignores case. Only devices visible to the running CUDA process can be selected. An invalid or unavailable selector stops the job.
+
+Rebuild the executables and `g2s_cuda.so` with CUDA 10 or later for UUID support. Run `make -C test/qs_cuda` to test device selection with a mock plugin on a CPU-only machine.
+
+### Native simulation features
+
 Native QS supports deterministic CPU-side search-pattern transforms through `-rmi` rotation maps and `-smi` isotropic scale maps. These maps transform simulation-side neighborhood lookups while leaving the training image unchanged and keeping TI/kernel scoring on the original template offsets. The Python 2D transform examples use 500x500 Strebelle simulations with `-j 1.0001`, stronger transform maps, saved baseline comparison figures, and a constant-rotation diagnostic that compares `-rmi +pi/2` against rotated training images.
 Native DS is available as `ds`, `DS`, or `DirectSampling`; the old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Native DS honors `-ii` TI-selection maps in vector and full simulation, including initial nodes that have no informed neighbors yet. DS candidate scans now use an array-free deterministic pseudo-random permutation keyed by the global seed, local per-node seed, path order, and variable instead of a contiguous wrapped TI segment, path sorting and strict-informed parallel neighbor waits are deterministic for same-seed reproducibility, and the common continuous norms `1` and `2` avoid generic `pow` calls in the hot score loop.
 Native **Echo Sampling** (`-a es`, `ES`, or `EchoSampling`) simulates univariate 2D images and 3D volumes. It uses the same `simulation.hpp` path scheduler as QS and DS. Set `-j` for the worker count and `-wPO` for optional dependency ordering. See the [3D Python example](example/python/es/EchoSampling.py) and [ES parameters and tests](DOCUMENTATION.md#native-echo-sampling).

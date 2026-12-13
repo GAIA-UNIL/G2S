@@ -38,7 +38,7 @@ Usage: `result = g2s(flag1, value1, flag2, value2, ...)`
 | `-ln` | Noise level used during calibration. |  |
 | `-j` | Parallel execution settings. Use `-j`, `N1`, `N2`, `N3`, where all three values are optional but `N3` requires `N2`, and `N2` requires `N1`. Decimal values in `]0,1[` represent a fraction of the available logical cores. |  |
 | `-W_GPU` | Use an integrated GPU if available. |  |
-| `-W_CUDA` | Use one or more CUDA devices by id. |  |
+| `-W_CUDA` | Select visible CUDA devices by zero-based index or full GPU UUID from `nvidia-smi -L`. You can mix both forms, e.g. <code>'-W_CUDA',0,'GPU-ab112233-4455-6677-8899-aabbccddeeff'</code>. | |
 
 If `-density` is omitted, AutoQS uses a default density grid internally. If `-nl` is omitted, AutoQS builds a list of neighbor configurations from `-maxn`.
 

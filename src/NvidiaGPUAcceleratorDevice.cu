@@ -27,6 +27,15 @@ extern "C"{
 void g2s_cudaGetDeviceCount ( int* count ){
 	cudaGetDeviceCount (count );
 }
+
+#if CUDART_VERSION >= 10000
+int g2s_cudaGetDeviceUUID(int ordinal, unsigned char* bytes) {
+	cudaDeviceProp properties;
+	if(cudaGetDeviceProperties(&properties, ordinal) != cudaSuccess) return 0;
+	std::memcpy(bytes, properties.uuid.bytes, 16);
+	return 1;
+}
+#endif
 }
 
 #define PARTIAL_FFT
