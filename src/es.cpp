@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -22,6 +23,12 @@
 #include "jobReporting.hpp"
 #include "simulation.hpp"
 #include "echoSampling.hpp"
+#include "echoCuda.hpp"
+#ifdef __linux__
+#include <dlfcn.h>
+#include <memory>
+#include <unistd.h>
+#endif
 
 namespace {
 using Image=g2s::DataImage;
@@ -93,10 +100,39 @@ Lags buildOffsets(const Image& di,const Image* kernel,unsigned radius) {
 	return result;
 }
 
+void runCuda(const EchoCudaRequest& job) {
+#ifdef __linux__
+	// Load only the plugin installed next to this worker, even when the
+	// server starts us from a different working directory.
+	char path[PATH_MAX];
+	const auto n=readlink("/proc/self/exe",path,sizeof(path));
+	if(n<0 || size_t(n)>=sizeof(path)) throw std::runtime_error("Cannot locate the ES executable");
+	std::string plugin(path,n);
+	plugin.resize(plugin.rfind('/')+1);
+	plugin+="g2s_es_cuda.so";
+	auto closePlugin=[](void* handle) { dlclose(handle); };
+	std::unique_ptr<void,decltype(closePlugin)> handle(dlopen(plugin.c_str(),RTLD_NOW|RTLD_LOCAL),closePlugin);
+	if(!handle) throw std::runtime_error(std::string("Build ES with make -C build es-cuda. ")+dlerror());
+	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v1)>(dlsym(handle.get(),"g2s_echo_cuda_v1"));
+	if(!launch) throw std::runtime_error("Incompatible g2s_es_cuda.so");
+	char error[512]={};
+	if(launch(&job,error,sizeof(error))) throw std::runtime_error(error);
+#else
+	throw std::runtime_error("ES CUDA is only supported on Linux");
+#endif
+}
+
 void run(Args& args,FILE* report,jobIdType id) {
 	// These client controls can be forwarded by the G2S server.
 	for(const char* key:{"-p","-silent","-TO","-noTO","-submitOnly","-noReturn"}) args.erase(key);
 	const bool optimizePath=args.erase("-wPO")!=0;
+	if(args.count("-W_CUDA")>1) throw std::invalid_argument("ES takes one -W_CUDA device");
+	const bool useCuda=args.count("-W_CUDA") || args.count("-es-cuda");
+	const std::string device=args.count("-W_CUDA") ? args.find("-W_CUDA")->second : "";
+	args.erase("-W_CUDA");
+	const unsigned cudaBlock=useCuda ? integer(args,"-es-cuda",128,1) : 0;
+	if(cudaBlock && cudaBlock!=32 && cudaBlock!=128)
+		throw std::invalid_argument("-es-cuda takes 32 or 128 threads per cell");
 	EchoParameters p;
 	p.seed=integer(args,"-s",std::chrono::high_resolution_clock::now().time_since_epoch().count());
 	p.neighbors=integer(args,"-n",32,1);
@@ -184,6 +220,14 @@ void run(Args& args,FILE* report,jobIdType id) {
 			path.push_back(i);
 		}
 	}
+	if(cudaBlock && (dims!=2 || hard || !sp.isEmpty() || !kernels.empty() || !table.isEmpty()
+	                 || p.neighbors>32 || p.listSize!=8 || p.randomCount!=8 || p.earlyCount!=8
+	                 || p.valueCount || p.alpha || p.penalty!=std::vector<float>{0.f}
+	                 || 2u*radius>=std::min(ti._dims[0],ti._dims[1])
+	                 || ti.dataSize()>INT_MAX || di.dataSize()>UINT_MAX/32))
+		throw std::invalid_argument("CUDA ES requires unconditional 2D, random path, uniform weights, "
+		                            "n<=32, M=R=8, zero penalty, default proposals, 2*rmax<min(TI), "
+		                            "and 32-bit cell and edge indices");
 	std::mt19937 generator(p.seed);
 	if(sp.isEmpty()) std::shuffle(path.begin(),path.end(),generator);
 	else std::stable_sort(path.begin(),path.end(),[&](unsigned a,unsigned b){
@@ -209,14 +253,28 @@ void run(Args& args,FILE* report,jobIdType id) {
 		offsets.push_back(buildOffsets(di,kernel,radius));
 		// Avoid reserving more per-worker scratch space than there are lags.
 		const unsigned neighbors=std::min<size_t>(p.neighbors,offsets.front().size());
-		EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
-		                           kernel,table.isEmpty() ? nullptr : &table);
 		std::uniform_real_distribution<float> uniform(0.f,1.f);
 		std::vector<float> seeds(path.size());
 		for(float& seed:seeds) seed=uniform(generator);
-		simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
-		           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
-		           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+		if(cudaBlock) {
+			g2s::reporting::logParameter(report,"cuda_block",std::to_string(cudaBlock));
+			std::vector<EchoCudaLag> lags;
+			lags.reserve(offsets.front().size());
+			for(const auto& h:offsets.front()) lags.push_back({h[0],h[1]});
+			// Path index width is configurable in G2S. The CUDA graph uses
+			// unsigned indices and the guard above bounds every cell rank.
+			std::vector<unsigned> ranks(posterior.begin(),posterior.end());
+			runCuda({report,device.c_str(),cudaBlock,threads,{int(ti._dims[0]),int(ti._dims[1])},
+			         {int(di._dims[0]),int(di._dims[1])},ti._types[0]==Image::Categorical,
+			         ti._data,di._data,sources,ranks.data(),lags.data(),unsigned(lags.size()),
+			         neighbors,p.seed,p.k,seeds.data()});
+		}else{
+			EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
+			                           kernel,table.isEmpty() ? nullptr : &table);
+			simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
+			           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
+			           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+		}
 	}
 	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
 	fprintf(report,"computation time: %.0f ms\n",ms);
@@ -232,7 +290,8 @@ int main(int argc,char const* argv[]) {
 	if(args.count("-h") || args.count("--help")) {
 		printf("Echo Sampling (es) -ti TI -di DI [-dt 0|1] [-n 32] [-M 8] [-R 8] [-k 1.5] [-s seed] [-j jobs] [-wPO]\n"
 		       "  [-sp path] [-rmax radius | -ki kernel] [-alpha 0] [-penalty 0] [-kcoh table]\n"
-		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n");
+		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n"
+		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for unconditional 2D with uniform weights\n");
 		return 0;
 	}
 	FILE* report=stderr;

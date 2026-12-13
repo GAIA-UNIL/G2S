@@ -90,6 +90,16 @@ snesim: snesim.o snesimTree.o snesimCPUThreadDevice.o DataImage.o
 dsk: dsk.o DataImage.o sharedMemoryManager.o CPUThreadDevice.o OpenCLGPUDevice.o $(ExtraDevice)
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS) $(LDFLAGS_NO_SERVER_ONLY) $(OPENCL_LIB)
 
+# Separate plugin so the standard ES binary stays usable without CUDA.
+# Override ES_CUDA_ARCH for a native build on newer GPUs.
+ES_CUDA_ARCH ?= sm_80
+.PHONY: es-cuda
+es-cuda: es g2s_es_cuda.so
+
+g2s_es_cuda.so: $(SRCS)/echoCuda.cu ../../include/echoCuda.hpp ../../include/qsCuda.hpp Makefile
+	$(NVCC) -ccbin=$(CXX) -O3 -std=c++17 -arch=$(ES_CUDA_ARCH) --fmad=false -shared \
+		-Xcompiler=-fPIC,-fopenmp $(INC) -o $@ $<
+
 es: es.o DataImage.o
 	$(CXX) -o $@ $^ $(LIB_PATH) $(LDFLAGS) $(LDFLAGS_NO_SERVER_ONLY)
 
@@ -153,6 +163,7 @@ install:create_install_path all
 	@cp -f ./nds $(INSTALL_DIR)/libexec || printf "\e[31error: 'nds' is missing !!\e[0m\n"
 	@cp -f ./ds $(INSTALL_DIR)/libexec || printf "\e[31error: 'ds' is missing !!\e[0m\n"
 	@cp -f ./es $(INSTALL_DIR)/libexec || printf "\e[31error: 'es' is missing !!\e[0m\n"
+	@if [ -f ./g2s_es_cuda.so ]; then cp -f ./g2s_es_cuda.so $(INSTALL_DIR)/libexec/; fi
 	@cp -f ./ds-l $(INSTALL_DIR)/libexec || printf "\e[31error: 'ds-l' is missing !!\e[0m\n"
 	@cp -f ./auto_qs $(INSTALL_DIR)/libexec || printf "\e[31error: 'auto_qs' is missing !!\e[0m\n"
 	@cp -f ./snesim $(INSTALL_DIR)/libexec || printf "\e[31error: 'snesim' is missing !!\e[0m\n"

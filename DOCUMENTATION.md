@@ -159,6 +159,48 @@ For each neighbor at lag h, ES translates each stored TI index q to a candidate 
 
 With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
 
+### CUDA Echo Sampling
+
+On Linux with NVCC, C++17, OpenMP and a GPU of compute capability 8.0
+or newer, run `make -C build es-cuda`. The default CUDA architecture is
+`sm_80`. Set `ES_CUDA_ARCH=sm_120` for a native Blackwell build on TW.
+Keep `g2s_es_cuda.so` beside `es`. The worker loads it only for CUDA requests.
+The C++ install target copies it when present.
+
+```python
+# ti is a finite 2D float32 array. Use [0] for continuous data.
+di = np.full((1000, 1000), np.nan, np.float32)
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
+             "-s", 731, "-j", 8, "-W_CUDA", 0)
+```
+
+Select one visible device by ordinal or full GPU UUID with `-W_CUDA`.
+The default is 128 CUDA threads per cell. Use `-es-cuda 32` or
+`-es-cuda 128` to choose a block size. Either option enables CUDA, with
+visible device zero selected when no device is specified. Omit both
+options for the CPU backend. Invalid devices, unsupported configurations
+and a missing plugin produce errors.
+
+CUDA supports unconditional 2D images with a random path, uniform weights,
+zero penalty, `-n` up to 32, `-M 8`, `-R 8`, and the default proposal scheme.
+Twice the search radius must be smaller than each TI dimension. The training
+grid may contain at most 2³¹ − 1 cells and the destination at most
+134,217,727 cells. Allow roughly 300 bytes of GPU memory per destination
+cell for the dependency graph and work buffers, plus the training image
+and CUDA runtime. The maximum usable size also depends on available memory.
+
+The GPU groups cells by their dependencies in the original shuffled path.
+Each group finishes before the next one starts. This ordering is automatic
+with or without `-wPO`. The host uses `-j` workers for proposal draws.
+Categorical scoring counts mismatches and continuous scoring uses double
+precision squared errors. Both backends use the same G2S output writer
+and return `simulation` and `indexmap`.
+
+Run `python3 test/echo_sampling/check_cuda.py -v` against a running server
+with the plugin installed. Set `G2S_TEST_CUDA_DEVICE` to a GPU UUID to
+exercise UUID selection. The checks also use visible device zero. Set
+`CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
+
 ## Native Direct Sampling
 
 Native `ds` is implemented by `src/ds.cpp` and `include/directSampling.hpp`. It intentionally reuses the generic `simulation()` / `simulationFull()` orchestration and only opts into additional `SamplingModule` hooks for raw neighbor values, strict informed-neighbor filtering, safe TI-id resolution, per-node sample context, and kernel flat-index mapping. Legacy `ds-l` remains implemented by `src/ds-l.cpp` and should not be changed when working on native DS behavior.
