@@ -160,6 +160,9 @@ change_odc.md
 /build/fftw-simd/install/
 /test/echo_sampling/out/
 /test/echo_sampling/check_*.log
+/test/echo_sampling/metal/check
+/test/echo_sampling/metal/*.air
+/test/echo_sampling/metal/*.metallib
 /test/qs_kernels/out/
 /test/qs_cuda/out/
 /test/cache_io/out/

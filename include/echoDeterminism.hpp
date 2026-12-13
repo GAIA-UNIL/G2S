@@ -46,12 +46,13 @@ G2S_ES_HD inline unsigned selectedRank(float draw,float k,unsigned count) {
     return rank<count ? rank : count-1;
 }
 
-// Philox4x32-10 with key (seed,0) and one counter per optional proposal,
-// coordinate and rejection attempt. These draws never advance mt19937.
-G2S_ES_HD inline unsigned adaptiveWord(unsigned seed,unsigned cell,unsigned proposal,
-                                       unsigned axis,unsigned attempt) {
+// Philox4x32-10 with one counter per cell, proposal, coordinate and
+// rejection attempt. Stream 0 is adaptive, stream 1 is ordinary CUDA
+// exploration. Neither advances the host mt19937 selection stream.
+G2S_ES_HD inline unsigned philoxWord(unsigned seed,unsigned stream,unsigned cell,
+                                    unsigned proposal,unsigned axis,unsigned attempt) {
     unsigned a=cell,b=proposal,c=axis,d=attempt;
-    unsigned k0=seed,k1=0;
+    unsigned k0=seed,k1=stream;
     for(unsigned round=0;round<10;++round) {
         const std::uint64_t p0=std::uint64_t(0xd2511f53U)*a;
         const std::uint64_t p1=std::uint64_t(0xcd9e8d57U)*c;
@@ -66,14 +67,19 @@ G2S_ES_HD inline unsigned adaptiveWord(unsigned seed,unsigned cell,unsigned prop
 }
 
 // Multiply-high with rejection keeps [0,bound) uniform for arbitrary box sizes.
-G2S_ES_HD inline unsigned adaptiveDraw(unsigned seed,unsigned cell,unsigned proposal,
-                                       unsigned axis,unsigned bound) {
+G2S_ES_HD inline unsigned philoxDraw(unsigned seed,unsigned stream,unsigned cell,
+                                    unsigned proposal,unsigned axis,unsigned bound) {
     if(bound<=1) return 0;
     for(unsigned attempt=0;;++attempt) {
-        const std::uint64_t product=std::uint64_t(adaptiveWord(seed,cell,proposal,axis,attempt))*bound;
+        const std::uint64_t product=std::uint64_t(philoxWord(seed,stream,cell,proposal,axis,attempt))*bound;
         const unsigned low=unsigned(product);
         if(low>=bound || low>=(-bound)%bound) return unsigned(product>>32);
     }
+}
+
+G2S_ES_HD inline unsigned adaptiveDraw(unsigned seed,unsigned cell,unsigned proposal,
+                                       unsigned axis,unsigned bound) {
+    return philoxDraw(seed,0,cell,proposal,axis,bound);
 }
 } } // namespace g2s::es
 

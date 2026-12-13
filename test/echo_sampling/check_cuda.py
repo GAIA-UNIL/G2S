@@ -52,9 +52,9 @@ class EchoCuda(unittest.TestCase):
             simulate(ti, di, "-W_CUDA", "invalid-device")
         with self.assertRaisesRegex(Exception, "32 or 128"):
             simulate(ti, di, "-es-cuda", 64)
-        with self.assertRaisesRegex(Exception, "random path and uniform weights"):
-            simulate(ti, di, "-W_CUDA", 0, "-alpha", 1)
-        with self.assertRaisesRegex(Exception, "random path and uniform weights"):
+        with self.assertRaisesRegex(Exception, "CUDA ES requires a random path"):
+            simulate(ti, di, "-W_CUDA", 0, "-R-val", 1)
+        with self.assertRaisesRegex(Exception, "CUDA ES requires a random path"):
             simulate(ti, di, "-W_CUDA", 0, "-M", 4)
 
 

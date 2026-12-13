@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include "utils.hpp"
 #include "DataImage.hpp"
 #include "jobManager.hpp"
@@ -100,6 +101,30 @@ Lags buildOffsets(const Image& di,const Image* kernel,unsigned radius) {
 	return result;
 }
 
+// Build a presence mask only when the optional batch rule can use it.
+// The set contains distinct observations, not the entire training image.
+g2s::es::Support adaptiveSupport(Image& ti,Image& di,std::vector<unsigned>& mask) {
+	const unsigned tiSize=ti.dataSize(),diSize=di.dataSize();
+	g2s::es::Support support;
+	if(ti._types[0]!=Image::Categorical) {
+		const auto bounds=std::minmax_element(ti._data,ti._data+tiSize);
+		support.low=*bounds.first;
+		support.high=*bounds.second;
+	}else{
+		std::unordered_set<float> absent;
+		for(unsigned i=0;i<diSize;++i)
+			if(std::isfinite(di._data[i])) absent.insert(di._data[i]);
+		for(unsigned i=0;i<tiSize && !absent.empty();++i) absent.erase(ti._data[i]);
+		if(!absent.empty()) {
+			mask.assign((size_t(diSize)+31)/32,0);
+			for(unsigned i=0;i<diSize;++i)
+				if(std::isfinite(di._data[i]) && absent.count(di._data[i])) mask[i/32]|=1u<<(i%32);
+			support.absent=mask.data();
+		}
+	}
+	return support;
+}
+
 void runCuda(const EchoCudaRequest& job) {
 #ifdef __linux__
 	// Load only the plugin installed next to this worker, even when the
@@ -113,7 +138,7 @@ void runCuda(const EchoCudaRequest& job) {
 	auto closePlugin=[](void* handle) { dlclose(handle); };
 	std::unique_ptr<void,decltype(closePlugin)> handle(dlopen(plugin.c_str(),RTLD_NOW|RTLD_LOCAL),closePlugin);
 	if(!handle) throw std::runtime_error(std::string("Build ES with make -C build es-cuda. ")+dlerror());
-	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v3)>(dlsym(handle.get(),"g2s_echo_cuda_v3"));
+	auto launch=reinterpret_cast<decltype(&g2s_echo_cuda_v4)>(dlsym(handle.get(),"g2s_echo_cuda_v4"));
 	if(!launch) throw std::runtime_error("Incompatible g2s_es_cuda.so. Rebuild the worker and plugin with make -C build es-cuda.");
 	char error[512]={};
 	if(launch(&job,error,sizeof(error))) throw std::runtime_error(error);
@@ -128,6 +153,13 @@ void run(Args& args,FILE* report,jobIdType id) {
 	const bool optimizePath=args.erase("-wPO")!=0;
 	if(args.count("-W_CUDA")>1) throw std::invalid_argument("ES takes one -W_CUDA device");
 	const bool useCuda=args.count("-W_CUDA") || args.count("-es-cuda");
+	const bool deviceRng=args.count("-es-device-rng")!=0;
+	if(deviceRng) {
+		if(!useCuda) throw std::invalid_argument("-es-device-rng requires -W_CUDA or -es-cuda");
+		if(args.count("-es-device-rng")!=1 || !args.find("-es-device-rng")->second.empty())
+			throw std::invalid_argument("-es-device-rng is a flag without arguments");
+		args.erase("-es-device-rng");
+	}
 	const std::string device=args.count("-W_CUDA") ? args.find("-W_CUDA")->second : "";
 	args.erase("-W_CUDA");
 	const unsigned cudaBlock=useCuda ? integer(args,"-es-cuda",128,1) : 0;
@@ -139,6 +171,10 @@ void run(Args& args,FILE* report,jobIdType id) {
 	p.listSize=integer(args,"-M",8,1,65535);
 	p.randomCount=integer(args,"-R",8);
 	p.adaptiveCount=integer(args,"-R-adaptive",0,0,32);
+	if(args.count("-adaptive-batch")) {
+		if(!p.adaptiveCount) throw std::invalid_argument("-adaptive-batch requires a positive -R-adaptive");
+		p.adaptiveBatch=integer(args,"-adaptive-batch",1,1,p.adaptiveCount);
+	}
 	if(!p.adaptiveCount && args.count("-adaptive-threshold"))
 		throw std::invalid_argument("-adaptive-threshold requires a positive -R-adaptive");
 	p.adaptiveThreshold=number(option(args,"-adaptive-threshold","0"),"-adaptive-threshold",
@@ -225,13 +261,14 @@ void run(Args& args,FILE* report,jobIdType id) {
 			path.push_back(i);
 		}
 	}
-	if(cudaBlock && (!sp.isEmpty() || !kernels.empty() || !table.isEmpty()
+	if(cudaBlock && (!sp.isEmpty() || !table.isEmpty()
+	                 || (!kernels.empty() && kernels.front().dataSize()>INT_MAX)
 	                 || p.neighbors>32 || p.listSize!=8 || p.randomCount!=8 || p.earlyCount!=8
-	                 || p.valueCount || p.alpha || p.penalty!=std::vector<float>{0.f}
+	                 || p.valueCount
 	                 || ti.dataSize()>INT_MAX || di.dataSize()>UINT_MAX/32))
-		throw std::invalid_argument("CUDA ES requires a random path and uniform weights, "
-		                            "n<=32, M=R=8, zero penalty, no table or value proposals, "
-		                            "and 32-bit cell and edge indices");
+		throw std::invalid_argument("CUDA ES requires a random path, "
+		                            "n<=32, M=R=8, no table or value proposals, "
+		                            "and 32-bit cell, kernel and edge indices");
 	std::mt19937 generator(p.seed);
 	if(sp.isEmpty()) std::shuffle(path.begin(),path.end(),generator);
 	else std::stable_sort(path.begin(),path.end(),[&](unsigned a,unsigned b){
@@ -251,9 +288,10 @@ void run(Args& args,FILE* report,jobIdType id) {
 	g2s::reporting::logParameter(report,"random_candidates",std::to_string(p.randomCount));
 	g2s::reporting::logParameter(report,"simulation_path_size",std::to_string(path.size()));
 	g2s::reporting::logParameter(report,"hard_data",std::to_string(hard));
-	unsigned adaptiveEvents=0;
+	g2s::es::AdaptiveStats adaptiveStats{};
 	if(p.adaptiveCount) {
 		g2s::reporting::logParameter(report,"adaptive_candidates",std::to_string(p.adaptiveCount));
+		g2s::reporting::logParameter(report,"adaptive_batch",std::to_string(p.adaptiveBatch));
 		std::ostringstream threshold;
 		threshold.precision(std::numeric_limits<double>::max_digits10);
 		threshold<<p.adaptiveThreshold;
@@ -261,6 +299,8 @@ void run(Args& args,FILE* report,jobIdType id) {
 	}
 	const auto begin=std::chrono::steady_clock::now();
 	if(!path.empty()) {
+		std::vector<unsigned> absent;
+		if(p.adaptiveBatch && hard) p.support=adaptiveSupport(ti,di,absent);
 		Image* kernel=kernels.empty() ? nullptr : &kernels[0];
 		std::vector<Lags> offsets;
 		offsets.push_back(buildOffsets(di,kernel,radius));
@@ -284,20 +324,26 @@ void run(Args& args,FILE* report,jobIdType id) {
 			runCuda({report,device.c_str(),cudaBlock,threads,grid(ti),grid(di),
 			         ti._types[0]==Image::Categorical,
 			         ti._data,di._data,sources,ranks.data(),lags.data(),unsigned(lags.size()),
-			         p.neighbors,p.seed,p.k,seeds.data(),hard,p.adaptiveCount,p.adaptiveThreshold,&adaptiveEvents});
+			         p.neighbors,p.seed,p.k,seeds.data(),hard,p.adaptiveCount,p.adaptiveThreshold,&adaptiveStats,
+			         kernel ? grid(*kernel) : EchoCudaGrid{},kernel ? kernel->_data : nullptr,
+			         p.alpha,p.penalty.data(),unsigned(p.penalty.size()),deviceRng,p.adaptiveBatch,p.support});
 		}else{
 			EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
 			                           kernel,table.isEmpty() ? nullptr : &table);
 			simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
 			           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
 			           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
-			if(p.adaptiveCount) adaptiveEvents=sampler.adaptiveEvents();
+			if(p.adaptiveCount) adaptiveStats=sampler.adaptiveStats();
 		}
 	}
 	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
 	fprintf(report,"computation time: %.0f ms\n",ms);
 	g2s::reporting::recordMetric(report,"duration_ms",std::to_string(ms));
-	if(p.adaptiveCount) g2s::reporting::logParameter(report,"adaptive_events",std::to_string(adaptiveEvents));
+	if(p.adaptiveCount) {
+		g2s::reporting::logParameter(report,"adaptive_events",std::to_string(adaptiveStats.events));
+		g2s::reporting::logParameter(report,"adaptive_draws",std::to_string(adaptiveStats.draws));
+		g2s::reporting::logParameter(report,"adaptive_improved",std::to_string(adaptiveStats.improved));
+	}
 	g2s::reporting::writeOutput(report,id,1,"simulation",di,out);
 	g2s::reporting::writeOutput(report,id,2,"indexmap",indexMap,indexOut);
 	g2s::reporting::markFinished(report,ms);
@@ -311,7 +357,9 @@ int main(int argc,char const* argv[]) {
 		       "  [-sp path] [-rmax radius | -ki kernel] [-alpha 0] [-penalty 0] [-kcoh table]\n"
 		       "  [-R-early count] [-early-frac fraction] [-R-val count] [-val-tol tolerance] [-o image] [-oi index]\n"
 		       "  [-R-adaptive 0..32] [-adaptive-threshold score]  Add proposals above the score threshold\n"
-		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for 2D or 3D with uniform weights\n");
+		       "  [-adaptive-batch count]  Stop batches once the attainable excess meets the threshold\n"
+		       "  [-es-device-rng]  Generate CUDA proposals with Philox (changes the seeded result)\n"
+		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for 2D or 3D with optional weights and penalty\n");
 		return 0;
 	}
 	FILE* report=stderr;

@@ -33,9 +33,11 @@ Native **Echo Sampling** (`-a es`, `ES`, or `EchoSampling`) simulates univariate
 
 On Linux, `make -C build es-cuda` builds the optional CUDA plugin and worker.
 Pass `'-W_CUDA', 0` or a visible GPU UUID to use it. Both CPU and CUDA support
-hard conditioning in 2D and 3D. Set `-R-adaptive` to a positive count to try
-additional training locations when the best match exceeds `-adaptive-threshold`.
-This search is off by default. See the
+hard conditioning, weighted kernels and coherence penalties in 2D and 3D.
+Set `-R-adaptive` to explore extra candidates above a score threshold.
+`-adaptive-batch` can stop that search early. The optional CUDA flag
+`-es-device-rng` generates proposals directly on the GPU and changes the
+seeded realization. All three options are off by default. See the
 [CUDA requirements, options and tests](DOCUMENTATION.md#cuda-echo-sampling).
 
 The repository also includes a dedicated **SNESIM** executable for categorical multigrid simulation.

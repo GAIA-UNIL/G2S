@@ -20,6 +20,7 @@ class EchoAdaptive(unittest.TestCase):
         self.assertFalse(np.array_equal(normal["indexmap"], active["indexmap"]))
         high = 1 if categorical else 1e5
         for result in (run("-R-adaptive", 0), run("-R-adaptive", 32, "-adaptive-threshold", high),
+                       run("-R-adaptive", 32, "-adaptive-threshold", high, block=32),
                        run("-R-adaptive", 32, "-adaptive-threshold", high, block=128)):
             for key in ("simulation", "indexmap"):
                 np.testing.assert_array_equal(result[key], normal[key])

@@ -7,8 +7,11 @@
 - Check completion every 50 ms in native clients while keeping progress and log refreshes at 600 ms and collecting the final update.
 - Removed duplicate output writes and the automatic numeric, `id_`, `nw_` and `path_` aliases. Use numbered `im_<position>_<job>` artifacts or explicit CLI aliases. Positional interface returns remain available.
 - Added an optional CUDA plugin for conditional and unconditional 2D and 3D Echo Sampling, with visible device selection by ordinal or GPU UUID.
-- Reuse CUDA ES candidate storage after the last dependent level and reconstruct ordered neighbors from ranks instead of retaining a dense forward graph. Rebuild the worker and plugin together for the v3 interface.
+- Reuse CUDA ES candidate storage after the last dependent level and reconstruct ordered neighbors from ranks instead of retaining a dense forward graph. Rebuild the worker and plugin together for the v4 interface.
 - Added optional adaptive ES proposals on CPU and CUDA, shared seeded ranking rules and replay tests across worker counts and CUDA block sizes.
+- Compressed nearby CUDA ES dependencies and added exact early rejection in hard-data and fallback searches. CUDA ES now accepts kernels, radial weights and coherence penalties.
+- Added optional batched ES exploration with a lower bound for observations outside the training support. The optional CUDA proposal generator eliminates two bulk transfers and uses a separate random stream.
+- Added a standalone compilation check for a categorical Metal scorer.
 - Fixed a division by zero in NDS progress reporting for fewer than 100 cells to simulate.
 - Added native Echo Sampling (`es`) for continuous or categorical 2D and 3D grids, with source maps, hard conditioning and the common vector simulation scheduler.
 - Aligned the vector path optimization prepass with the traversal for externally supplied path ranks. Samplers can now opt into handling empty neighborhoods.

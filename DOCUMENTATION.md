@@ -144,6 +144,8 @@ Use one fully informed, finite training image (TI) and one destination image (DI
 | `-M` | 8 | Number of ranked TI locations retained per cell |
 | `-R` | 8 | Extra random TI proposals per nonempty propagated set |
 | `-R-adaptive` | 0 | Up to 32 additional random draws when the best ordinary candidate scores above the threshold |
+| `-adaptive-batch` | off | Recheck after each batch of 1 to `-R-adaptive` draws, accounting for observations outside the TI support |
+| `-es-device-rng` | off | CUDA only. Generate ordinary proposals and tie salts on the GPU, changing the seeded realization |
 | `-adaptive-threshold` | 0 | Finite nonnegative score threshold. Requires a positive `-R-adaptive` |
 | `-k` | 1.5 | Select zero-based rank `floor(U * k)` for uniform U in [0, 1), capped at the last available rank |
 | `-s`, `-j` | clock seed, 1 worker | Fixed seed for repeatability and G2S worker count. Fractional job values scale the available OpenMP threads |
@@ -161,12 +163,26 @@ For each neighbor at lag h, ES translates each stored TI index q to a candidate 
 
 The optional adaptive search uses the best score after the ordinary proposals.
 For uniform weights and zero penalty this is the mismatch fraction for categories
-or the mean squared error for continuous values. On CPU, any configured weighting
+or the mean squared error for continuous values. On both backends, any configured weighting
 and coherence penalty contribute to the score. For example, `-R-adaptive 16
 -adaptive-threshold 0.25` adds 16 draws if **more than** a quarter of equally
 weighted categorical neighbors disagree. Duplicate centers occupy only one
 rank. Empty events, hard-data initialization and exhaustive fallback skip
-the extra search. The report field `adaptive_events` counts cells triggering it.
+the extra search. The report fields `adaptive_events`, `adaptive_draws` and `adaptive_improved`
+count triggered cells, extra draws attempted and cells whose best score
+strictly decreased. A better best score does not guarantee a better selected
+score when `-k` allows selection of another rank.
+
+Adding `-adaptive-batch 4` to that example sets a budget of 16 draws in
+batches of four. Before the first batch and after each batch, ES stops
+if the best score minus a lower bound is at or below the threshold.
+The lower bound sums unavoidable errors in neighbor order. A fixed category
+absent from the TI contributes its normalized weight. A continuous value
+outside the TI range contributes the weighted squared distance to the
+nearest endpoint. Coherence penalties contribute only to the score.
+For categorical grids with absent observations, this requires a bit per
+DI cell. The last batch can be shorter. Omitting `-adaptive-batch` keeps
+the original fixed budget and absolute threshold.
 
 For a fixed build and seed, the usual proposal streams are per cell. Additional
 draws use Philox keyed by seed with counters for the cell, proposal, coordinate
@@ -185,7 +201,7 @@ or newer, run `make -C build es-cuda`. The default CUDA architecture is
 `sm_80`. Set `ES_CUDA_ARCH=sm_120` for a native Blackwell build on TW.
 Keep `g2s_es_cuda.so` beside `es`. The worker loads it only for CUDA requests.
 The C++ install target copies it when present. Rebuild and install both
-files together. The conditioning interface uses `g2s_echo_cuda_v3` and
+files together. The ES interface uses `g2s_echo_cuda_v4` and
 rejects older plugins.
 
 ```python
@@ -204,23 +220,42 @@ options for the CPU backend. Invalid devices, unsupported configurations
 and a missing plugin produce errors.
 
 CUDA supports conditional and unconditional 2D images and 3D volumes with
-a random path, uniform weights, zero penalty, `-n` up to 32, `-M 8`, `-R 8`
-and optional adaptive proposals. The CPU also accepts custom paths, weighted
-kernels, value proposals and alternative source tables. Both backends stop
+a random path, `-n` up to 32, `-M 8`, `-R 8` and optional adaptive proposals.
+Both backends support `-ki`, `-alpha` and scalar or 64-bin `-penalty`.
+Kernel weights use the same normalized neighbor order as CPU. A hard
+center has unit weight before normalization. CPU and CUDA implementations
+of the exponential can differ slightly at near ties. Custom paths, value
+proposals and alternative source tables require CPU. Both backends stop
 at the first infeasible lag when the TI is too small for the entire event.
 
 The GPU keeps finite destination values unchanged. A hard cell used by a
 simulation starts with its center and up to `n - 1` other fixed neighbors.
-The block searches the full feasible TI box for its initial list. Hard
-cells are independent of one another's lists and consume no path draws.
+The block searches the feasible TI box for its initial list. In this
+search and the exhaustive fallback, a lane can stop evaluating a center
+as soon as the partial score and tie key cannot beat its eighth candidate.
+All remaining terms are nonnegative. Fixed cells read only fixed values
+and consume no path draws.
 A fully conditioned destination requires no GPU launch.
 
 TI and DI sizes are limited to 2³¹ − 1 and 134,217,727 cells respectively.
 The GPU groups cells by their dependencies in the original shuffled path,
 with or without `-wPO`. Each group finishes before the next starts. The host
-uses `-j` workers for ordinary proposal draws. The GPU reconstructs ordered
-neighbors from ranks and lags. Graph construction keeps only the reverse
-edges, at four bytes per edge. A cell needs a candidate slot only if a later
+uses `-j` workers for ordinary proposal draws by default. With
+`-es-device-rng` CUDA generates those draws in the sampling block using
+Philox stream 1. Adaptive draws remain on stream 0. The host still supplies
+the path and rank selection draws. GPU generation skips event downloads,
+proposal uploads and the grid-sized draw buffer. Expect the same seed to
+produce different outputs between modes. Keep the RNG mode fixed for replay.
+
+The GPU reconstructs ordered neighbors from ranks and lags. Reverse
+edges in the first 256 lag positions store a one-byte lag index. More
+distant edges use a four-byte child index with separate row offsets.
+When the extra offsets would outweigh the savings, all edges use direct
+indices. `reverse_graph_bytes` includes the edge arrays and any extra row
+offsets. Add `base_row_bytes` for the whole reverse graph. The selected
+format is logged as `lag8`, `lag8+u32` or `u32`.
+
+A cell needs a candidate slot only if a later
 cell uses its list. That slot is reusable after the last reader's level.
 The report gives `list_slots`, `list_bytes` (32 bytes per slot) and
 `slot_map_bytes` (four bytes per DI cell). A long-lived list can span many
@@ -234,10 +269,14 @@ GPU UUID to exercise UUID selection. The checks also use visible device zero.
 Set `CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
 
 ```bash
-for test in cuda conditioning adaptive determinism; do
+for test in cuda conditioning adaptive determinism edges pruning batches weights device_rng; do
     python3 "test/echo_sampling/check_${test}.py" -v || exit 1
 done
 ```
+
+A separate [Metal compiler check](test/echo_sampling/metal/README.md)
+builds a categorical scorer and top-eight reduction without simulating a
+grid. ES execution currently supports CPU and CUDA.
 
 ## Native Direct Sampling
 

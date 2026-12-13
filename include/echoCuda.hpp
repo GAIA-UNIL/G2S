@@ -1,6 +1,7 @@
 // Optional backend for native G2S Echo Sampling. GNU GPL v3 or later.
 #pragma once
 #include <cstdio>
+#include "echoAdaptive.hpp"
 
 struct EchoCudaGrid { int width, height, depth; };
 struct EchoCudaLag { int x,y,z; };
@@ -23,6 +24,14 @@ struct EchoCudaRequest {
 	const float* seeds;
 	unsigned hardCount,adaptiveCount;
 	double adaptiveThreshold;
-	unsigned* adaptiveEvents;
+	g2s::es::AdaptiveStats* adaptiveStats;
+	EchoCudaGrid kernelShape;
+	const float* kernel;
+	float alpha;
+	const float* penalties;
+	unsigned penaltyCount;
+	bool deviceRng;
+	unsigned adaptiveBatch;
+	g2s::es::Support support;
 };
-extern "C" int g2s_echo_cuda_v3(const EchoCudaRequest* request,char* error,size_t capacity);
+extern "C" int g2s_echo_cuda_v4(const EchoCudaRequest* request,char* error,size_t capacity);

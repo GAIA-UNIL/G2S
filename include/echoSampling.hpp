@@ -15,13 +15,16 @@
 #include <vector>
 #include "DataImage.hpp"
 #include "echoDeterminism.hpp"
+#include "echoAdaptive.hpp"
 class ComputeDeviceModule;
 #include "samplingModule.hpp"
 
 struct EchoParameters {
 	unsigned neighbors=32, listSize=8, randomCount=8;
 	unsigned earlyCount=0, valueCount=0, adaptiveCount=0;
+	unsigned adaptiveBatch=0;
 	double adaptiveThreshold=0.;
+	g2s::es::Support support{};
 	float k=1.5f, alpha=0.f, earlyFraction=0.f, valueTolerance=0.f;
 	std::vector<float> penalty{0.f};
 	unsigned seed=0;
@@ -88,7 +91,7 @@ class EchoSamplingModule final: public SamplingModule {
 		std::vector<unsigned> candidates;
 		std::vector<Candidate> best;
 		std::vector<unsigned> coherent;
-		unsigned adaptiveEvents=0;
+		g2s::es::AdaptiveStats adaptiveStats{};
 	};
 
 	const EchoParameters params;
@@ -250,6 +253,42 @@ class EchoSamplingModule final: public SamplingModule {
 		out.erase(std::unique(out.begin(),out.end()),out.end());
 	}
 
+	template<class Consider>
+	void adapt(Worker& w,unsigned cell,float lambda,const Consider& consider) const {
+		const auto& e=w.event;
+		const bool uniform=categorical && !_kernel && params.alpha==0.f && lambda==0.f;
+		// In batch mode only, discount error that no TI center can remove.
+		double floor=0.;
+		if(params.adaptiveBatch) {
+			for(const auto& v:e.neighbors)
+				floor=params.support.accumulate(floor,v.cell,v.observed,v.weight,categorical);
+		}
+		auto poor=[&]() {
+			return g2s::es::excess(w.best.front().distance,floor,unsigned(e.neighbors.size()),uniform)
+			       >params.adaptiveThreshold;
+		};
+		if(!poor()) return;
+		const double initial=w.best.front().distance;
+		const unsigned batch=params.adaptiveBatch ? params.adaptiveBatch : params.adaptiveCount;
+		unsigned i=0;
+		do {
+			const unsigned end=std::min(i+batch,params.adaptiveCount);
+			// A batch boundary never resets the proposal counter.
+			for(;i<end;++i) {
+				Point q;
+				for(unsigned d=0;d<3;++d)
+					q[d]=e.lo[d]+int(g2s::es::adaptiveDraw(params.seed,cell,i,d,e.hi[d]-e.lo[d]+1));
+				const unsigned p=source.index(q);
+				// Only a candidate still in the top M could enter twice.
+				if(std::none_of(w.best.begin(),w.best.end(),[&](const Candidate& c){return c.index==p;}))
+					consider(p);
+			}
+		} while(i<params.adaptiveCount && poor());
+		++w.adaptiveStats.events;
+		w.adaptiveStats.draws+=i;
+		if(w.best.front().distance<initial) ++w.adaptiveStats.improved;
+	}
+
 public:
 	EchoSamplingModule(Image& training,Image& di,const Lags& offsets,const EchoParameters& options,
 	                   unsigned threads,unsigned hard,unsigned pathSize,const unsigned* indexMap,
@@ -267,9 +306,13 @@ public:
 		if(hardCount) initHardData(di,offsets);
 	}
 
-	unsigned adaptiveEvents() const {
-		unsigned total=0;
-		for(const auto& w:workers) total+=w.adaptiveEvents;
+	g2s::es::AdaptiveStats adaptiveStats() const {
+		g2s::es::AdaptiveStats total{};
+		for(const auto& w:workers) {
+			total.events+=w.adaptiveStats.events;
+			total.improved+=w.adaptiveStats.improved;
+			total.draws+=w.adaptiveStats.draws;
+		}
 		return total;
 	}
 
@@ -319,29 +362,7 @@ public:
 				rank(w,p,salt,lambda*float(reuse)/w.event.neighbors.size());
 			};
 			for(unsigned p:w.candidates) consider(p);
-			if(params.adaptiveCount) {
-				// Canonicalize the uniform categorical score at the threshold:
-				// the GPU ranks by integer mismatch count, the CPU sums weights.
-				double score=w.best.front().distance;
-				if(categorical && !_kernel && params.alpha==0.f && lambda==0.f) {
-					const double n=double(w.event.neighbors.size());
-					score=std::round(score*n)/n;
-				}
-				if(score>params.adaptiveThreshold) {
-					++w.adaptiveEvents;
-					for(unsigned i=0;i<params.adaptiveCount;++i) {
-						Point q;
-						for(unsigned d=0;d<3;++d) {
-							const auto& e=w.event;
-							q[d]=e.lo[d]+int(g2s::es::adaptiveDraw(params.seed,cell,i,d,e.hi[d]-e.lo[d]+1));
-						}
-						const unsigned p=source.index(q);
-						// Only a candidate still in the top M could enter twice.
-						if(std::none_of(w.best.begin(),w.best.end(),[&](const Candidate& c){return c.index==p;}))
-							consider(p);
-					}
-				}
-			}
+			if(params.adaptiveCount) adapt(w,cell,lambda,consider);
 		}
 		save(cell,w);
 		const auto j=g2s::es::selectedRank(localSeed,params.k,unsigned(w.best.size()));
