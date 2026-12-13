@@ -1101,6 +1101,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 	}
 	unsigned sizeSimulation=placeToUpdate.size();
 	unsigned fullSize=sizeSimulation;
+	const unsigned displayRatio=std::max(1u,fullSize/100);
 	//unsigned indicationSize=100*nbThreads;
 
 
@@ -1115,7 +1116,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 
 		//unsigned bunchSize=ceil(std::min(indicationSize,unsigned(placeToUpdate.size()))/float(nbThreads));
 		//update all needed place to //
-		#pragma omp parallel for schedule(monotonic:dynamic) num_threads(nbThreads) default(none) firstprivate(logFile, placeToUpdate, seedArray, pathPosition, candidates, fullSize, narrownessArray) shared(di, samplingModule, externalMemory4IndexComputation)
+		#pragma omp parallel for schedule(monotonic:dynamic) num_threads(nbThreads) default(none) firstprivate(logFile, placeToUpdate, seedArray, pathPosition, candidates, fullSize, displayRatio, narrownessArray) shared(di, samplingModule, externalMemory4IndexComputation)
 		for (size_t i = 0; i < placeToUpdate.size(); ++i)
 		{
 			unsigned moduleID=0;
@@ -1154,7 +1155,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 			currentNarrowness=samplingModule.narrowness(neighborArrayVector,neighborValueArrayVector,localSeed,moduleID);
 			narrownessArray[currentCell]=currentNarrowness.narrowness;
 			candidates[currentCell]=currentNarrowness.candidate;
-			if((i+1)%(fullSize/100)==0)fprintf(logFile, "progress init: %.2f%%\n",float(i)/fullSize*100);
+			if((i+1)%displayRatio==0)fprintf(logFile, "progress init: %.2f%%\n",float(i)/fullSize*100);
 
 		}
 		placeToUpdate.clear();
@@ -1199,7 +1200,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 		std::sort(placeToUpdate.begin(), placeToUpdate.end());
 		auto last = std::unique(placeToUpdate.begin(), placeToUpdate.end());
 		placeToUpdate.erase(last, placeToUpdate.end()); 
-		if((sizeSimulation)%(fullSize/100)==0)g2s::reporting::setProgress(logFile,
+		if((sizeSimulation)%displayRatio==0)g2s::reporting::setProgress(logFile,
 			float(fullSize-sizeSimulation)/fullSize*100.f,
 			"simulation_narrow_path",
 			"updated "+std::to_string((unsigned long long)(fullSize-sizeSimulation))+" of "+std::to_string((unsigned long long)fullSize),
