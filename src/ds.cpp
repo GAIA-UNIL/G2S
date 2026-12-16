@@ -25,6 +25,7 @@
 #include "jobManager.hpp"
 #include "jobReporting.hpp"
 #include "simulation.hpp"
+#include "compactNeighbors.hpp"
 #include "directSampling.hpp"
 
 void printHelp(){
@@ -852,11 +853,13 @@ int main(int argc, char const *argv[]) {
 			posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
 	}else{
 		fprintf(reportFile,"vector sim\n");
-		simulation(reportFile,DI,TIs,kernels,DSM,pathPositionArray,simulationPathIndex+beginPath,numberOfPointToSimulate,
-			(!idImage.isEmpty() ? &idImage : nullptr),(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr),
-			seedForIndex,importDataIndex,nbNeighbors,(!numberOfNeighboursImage.isEmpty() ? &numberOfNeighboursImage : nullptr),
-			(!kValueImage.isEmpty() ? &kValueImage : nullptr),categoriesValues,nbThreads,false,circularSimulation,forceSimulation,
-			false,withPathOptim,posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
+		g2s::withNeighborPaths(pathPositionArray,DI,circularSimulation,transformContextPtr,[&](auto& paths){
+			simulation(reportFile,DI,TIs,kernels,DSM,paths,simulationPathIndex+beginPath,numberOfPointToSimulate,
+				(!idImage.isEmpty() ? &idImage : nullptr),(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr),
+				seedForIndex,importDataIndex,nbNeighbors,(!numberOfNeighboursImage.isEmpty() ? &numberOfNeighboursImage : nullptr),
+				(!kValueImage.isEmpty() ? &kValueImage : nullptr),categoriesValues,nbThreads,false,circularSimulation,forceSimulation,
+				false,withPathOptim,posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
+		});
 	}
 	auto end=std::chrono::high_resolution_clock::now();
 	cleanCategoricalSingletons(DI,protectedMask);

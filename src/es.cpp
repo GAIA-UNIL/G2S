@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <type_traits>
 #include "utils.hpp"
 #include "DataImage.hpp"
 #include "jobManager.hpp"
@@ -30,11 +31,11 @@
 #include <memory>
 #include <unistd.h>
 #endif
+#include "echoOffsets.hpp"
 
 namespace {
 using Image=g2s::DataImage;
 using Args=std::multimap<std::string,std::string>;
-using Lags=std::vector<std::vector<int>>;
 
 std::string option(Args& args,const std::string& flag,const std::string& fallback="") {
 	auto it=args.find(flag);
@@ -66,39 +67,6 @@ Image load(FILE* report,const std::string& flag,const std::string& name) {
 	if(image.isEmpty() || !image.dataSize()) throw std::invalid_argument("Cannot load "+flag);
 	g2s::reporting::logInput(report,flag,name,image);
 	return image;
-}
-
-Lags buildOffsets(const Image& di,const Image* kernel,unsigned radius) {
-	const size_t rank=di._dims.size();
-	int bounds[3]={0,0,0};
-	for(size_t d=0;d<rank;++d) {
-		const unsigned r=kernel ? kernel->_dims[d]/2 : radius;
-		bounds[d]=int(std::min(r,di._dims[d]-1));
-	}
-	struct Offset { int x,y,z; int64_t d2; };
-	std::vector<Offset> offsets;
-	for(int z=-bounds[2];z<=bounds[2];++z)
-		for(int y=-bounds[1];y<=bounds[1];++y)
-			for(int x=-bounds[0];x<=bounds[0];++x) {
-				const int64_t d2=int64_t(x)*x+int64_t(y)*y+int64_t(z)*z;
-				if(!d2 || (!kernel && d2>int64_t(radius)*radius)) continue;
-				if(kernel) {
-					const auto& dims=kernel->_dims;
-					size_t i=rank==3 ? dims[2]/2+z : 0;
-					i=(i*dims[1]+dims[1]/2+y)*dims[0]+dims[0]/2+x;
-					const float w=kernel->_data[i];
-					if(!std::isfinite(w) || w<=0.f) continue;
-				}
-				offsets.push_back({x,y,z,d2});
-			}
-	std::stable_sort(offsets.begin(),offsets.end(),[](const Offset& a,const Offset& b){ return a.d2<b.d2; });
-	Lags result;
-	result.reserve(offsets.size());
-	for(const auto& h:offsets) {
-		result.push_back({h.x,h.y});
-		if(rank==3) result.back().push_back(h.z);
-	}
-	return result;
 }
 
 // Build a presence mask only when the optional batch rule can use it.
@@ -212,8 +180,8 @@ void run(Args& args,FILE* report,jobIdType id) {
 	Image& ti=tis.front();
 	auto di=load(report,"-di",option(args,"-di"));
 	const auto dims=ti._dims.size();
-	if((dims!=2 && dims!=3) || dims!=di._dims.size() || ti._nbVariable!=1 || di._nbVariable!=1)
-		throw std::invalid_argument("ES requires one univariate TI and a DI of matching rank (2D or 3D)");
+	if(!dims || dims>Image::MaxDimensions || dims!=di._dims.size() || ti._nbVariable!=1 || di._nbVariable!=1)
+		throw std::invalid_argument("ES requires one univariate TI and a DI of matching rank");
 	if(args.count("-dt")) {
 		const auto type=integer(args,"-dt",0,0,1) ? Image::Categorical : Image::Continuous;
 		ti._types[0]=di._types[0]=type;
@@ -261,6 +229,7 @@ void run(Args& args,FILE* report,jobIdType id) {
 			path.push_back(i);
 		}
 	}
+	if(cudaBlock && dims!=2 && dims!=3) throw std::invalid_argument("CUDA ES requires a 2D or 3D grid");
 	if(cudaBlock && (!sp.isEmpty() || !table.isEmpty()
 	                 || (!kernels.empty() && kernels.front().dataSize()>INT_MAX)
 	                 || p.neighbors>32 || p.listSize!=8 || p.randomCount!=8 || p.earlyCount!=8
@@ -302,18 +271,18 @@ void run(Args& args,FILE* report,jobIdType id) {
 		std::vector<unsigned> absent;
 		if(p.adaptiveBatch && hard) p.support=adaptiveSupport(ti,di,absent);
 		Image* kernel=kernels.empty() ? nullptr : &kernels[0];
-		std::vector<Lags> offsets;
-		offsets.push_back(buildOffsets(di,kernel,radius));
-		// Avoid reserving more per-worker scratch space than there are lags.
-		const unsigned neighbors=std::min<size_t>(p.neighbors,offsets.front().size());
 		std::uniform_real_distribution<float> uniform(0.f,1.f);
 		std::vector<float> seeds(path.size());
 		for(float& seed:seeds) seed=uniform(generator);
 		if(cudaBlock) {
 			g2s::reporting::logParameter(report,"cuda_block",std::to_string(cudaBlock));
 			std::vector<EchoCudaLag> lags;
-			lags.reserve(offsets.front().size());
-			for(const auto& h:offsets.front()) lags.push_back({h[0],h[1],dims==3 ? h[2] : 0});
+			g2s::RadiusPath radiusPath(di,radius,kernel);
+			auto cursor=radiusPath.allOffsets(di);
+			while(cursor.next(lags.size())) {
+				const auto h=cursor.offset(lags.size());
+				lags.push_back({h[0],h[1],dims==3 ? h[2] : 0});
+			}
 			auto grid=[](const Image& image) {
 				const auto& d=image._dims;
 				return EchoCudaGrid{int(d[0]),int(d[1]),d.size()==3 ? int(d[2]) : 1};
@@ -328,13 +297,30 @@ void run(Args& args,FILE* report,jobIdType id) {
 			         kernel ? grid(*kernel) : EchoCudaGrid{},kernel ? kernel->_data : nullptr,
 			         p.alpha,p.penalty.data(),unsigned(p.penalty.size()),deviceRng,p.adaptiveBatch,p.support});
 		}else{
-			EchoSamplingModule sampler(ti,di,offsets.front(),p,threads,hard,path.size(),sources,
-			                           kernel,table.isEmpty() ? nullptr : &table);
-			const bool matched=simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
-			           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
-			           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
-			if(!matched) throw std::runtime_error("No valid training image match for an ES pattern");
-			if(p.adaptiveCount) adaptiveStats=sampler.adaptiveStats();
+			// One neighbour search path, shared by hard-data initialization and
+			// every worker. The shuffled simulation path is independent of it.
+			auto search=g2s::buildOffsets(di,radius,kernel);
+			auto runSearch=[&](auto&& ordered) {
+				std::vector<std::decay_t<decltype(ordered)>> offsets;
+				offsets.emplace_back(std::move(ordered));
+				const unsigned neighbors=std::min<size_t>(p.neighbors,offsets.front().size());
+				auto simulate=[&](auto rank) {
+					EchoSamplingModule<decltype(rank)::value> sampler(
+						ti,di,offsets.front(),p,threads,hard,path.size(),sources,
+						kernel,table.isEmpty() ? nullptr : &table);
+					const bool matched=simulation(report,di,tis,kernels,sampler,offsets,path.data(),path.size(),nullptr,nullptr,
+					           seeds.data(),sources,{neighbors},nullptr,nullptr,{},threads,false,false,false,
+					           false,optimizePath,posterior.data(),nullptr,nullptr,nullptr,nullptr,p.seed);
+					if(!matched) throw std::runtime_error("No valid training image match for an ES pattern");
+					if(p.adaptiveCount) adaptiveStats=sampler.adaptiveStats();
+				};
+				if(dims==2) simulate(std::integral_constant<size_t,2>{});
+				else if(dims==3) simulate(std::integral_constant<size_t,3>{});
+				else simulate(std::integral_constant<size_t,0>{});
+			};
+			// For a complete list, run the same CompactPath loop as QS and DS.
+			if(search.complete()) runSearch(std::move(search.shared));
+			else runSearch(std::move(search));
 		}
 	}
 	const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();

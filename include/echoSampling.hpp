@@ -16,6 +16,7 @@
 #include "DataImage.hpp"
 #include "echoDeterminism.hpp"
 #include "echoAdaptive.hpp"
+#include "simulationPath.hpp"
 class ComputeDeviceModule;
 #include "samplingModule.hpp"
 
@@ -33,29 +34,44 @@ struct EchoParameters {
 // One list per destination cell. Only its owner writes it, before returning
 // from sample(). simulation.hpp publishes the value afterwards and waits for
 // all earlier neighbours before calling us. There is no ES scheduling loop.
+// Keep the hot loops specialized for the common ranks. FixedRank == 0
+// runs the same algorithm at the rank supplied by the input images.
+template<size_t FixedRank=0>
 class EchoSamplingModule final: public SamplingModule {
 	using Image=g2s::DataImage;
 	using Lags=std::vector<std::vector<int>>;
 	using Values=std::vector<std::vector<float>>;
-	using Point=std::array<int,3>;
+	using Point=std::array<int,FixedRank ? FixedRank : Image::MaxDimensions>;
 	static constexpr unsigned missing=std::numeric_limits<unsigned>::max();
 
 	struct Grid {
-		Point size{{1,1,1}};
-		explicit Grid(const Image& image) {
+		Point size{};
+		size_t dimensions;
+		explicit Grid(const Image& image):dimensions(image._dims.size()) {
+			if(!dimensions || dimensions>size.size() || (FixedRank && FixedRank!=dimensions))
+				throw std::invalid_argument("Invalid Echo Sampling rank");
 			std::copy(image._dims.begin(),image._dims.end(),size.begin());
 		}
+		size_t axes() const { return FixedRank ? FixedRank : dimensions; }
 		Point coordinates(unsigned p) const {
-			return {{int(p%size[0]),int(p/size[0]%size[1]),int(p/size[0]/size[1])}};
+			Point q{};
+			for(size_t d=0;d+1<axes();++d) {
+				q[d]=int(p%size[d]);
+				p/=size[d];
+			}
+			q[axes()-1]=int(p);
+			return q;
 		}
 		unsigned index(const Point& p) const {
-			return (unsigned(p[2])*size[1]+p[1])*size[0]+p[0];
+			unsigned result=0;
+			for(size_t d=axes();d-- > 0;) result=result*size[d]+p[d];
+			return result;
 		}
 		// Subtract a lag coordinate by coordinate. Flat subtraction can
 		// otherwise wrap an invalid proposal across a row or a slice.
 		unsigned shift(unsigned p,const Point& h) const {
 			Point q=coordinates(p);
-			for(unsigned d=0;d<3;++d) {
+			for(size_t d=0;d<axes();++d) {
 				q[d]-=h[d];
 				if(q[d]<0 || q[d]>=size[d]) return missing;
 			}
@@ -73,8 +89,8 @@ class EchoSamplingModule final: public SamplingModule {
 	struct Event {
 		Point lo,hi;
 		std::vector<Neighbor> neighbors;
-		bool supports(const Point& p) const {
-			for(unsigned d=0;d<3;++d) if(p[d]<lo[d] || p[d]>hi[d]) return false;
+		bool supports(const Point& p,size_t axes) const {
+			for(size_t d=0;d<axes;++d) if(p[d]<lo[d] || p[d]>hi[d]) return false;
 			return true;
 		}
 	};
@@ -112,21 +128,14 @@ class EchoSamplingModule final: public SamplingModule {
 	static unsigned draw(std::mt19937& rng,unsigned size) {
 		return std::uniform_int_distribution<unsigned>(0,size-1)(rng);
 	}
-	static Point lag(const std::vector<int>& h) {
-		return {{h[0],h[1],h.size()==3 ? h[2] : 0}};
-	}
-	float kernelWeight(const Point& h) const {
-		if(!_kernel) return 1.f;
-		unsigned index=0;
-		for(int d=int(_kernel->_dims.size())-1;d>=0;--d) {
-			const unsigned size=_kernel->_dims[d];
-			index=index*size+int(size/2)+h[d];
-		}
-		return _kernel->_data[index];
+	Point lag(const int* h) const {
+		Point result{};
+		std::copy_n(h,source.axes(),result.begin());
+		return result;
 	}
 	void reset(Event& e) const {
-		e.lo={{0,0,0}};
-		for(unsigned d=0;d<3;++d) e.hi[d]=source.size[d]-1;
+		e.lo={};
+		for(size_t d=0;d<source.axes();++d) e.hi[d]=source.size[d]-1;
 		e.neighbors.clear();
 	}
 	// The valid centre box is the intersection of the supports of all
@@ -134,14 +143,15 @@ class EchoSamplingModule final: public SamplingModule {
 	bool append(Event& e,const Point& h,unsigned cell,float value,float weight) const {
 		Point lo=e.lo,hi=e.hi;
 		float radius2=0.f;
-		for(unsigned d=0;d<3;++d) {
+		for(size_t d=0;d<source.axes();++d) {
 			lo[d]=std::max(lo[d],-h[d]);
 			hi[d]=std::min(hi[d],source.size[d]-1-h[d]);
 			if(lo[d]>hi[d]) return false;
 			radius2+=float(h[d])*h[d];
 		}
 		e.lo=lo; e.hi=hi;
-		const std::ptrdiff_t offset=(std::ptrdiff_t(h[2])*source.size[1]+h[1])*source.size[0]+h[0];
+		std::ptrdiff_t offset=0;
+		for(size_t d=source.axes();d-- > 0;) offset=offset*source.size[d]+h[d];
 		e.neighbors.push_back({h,cell,offset,value,weight,std::sqrt(radius2)});
 		return true;
 	}
@@ -174,29 +184,38 @@ class EchoSamplingModule final: public SamplingModule {
 	}
 	void bootstrap(Worker& w,uint32_t salt) const {
 		auto& e=w.event;
-		for(int z=e.lo[2];z<=e.hi[2];++z)
-			for(int y=e.lo[1];y<=e.hi[1];++y)
-				for(int x=e.lo[0];x<=e.hi[0];++x)
-					rank(w,source.index({{x,y,z}}),salt,0.f);
+		Point p=e.lo;
+		for(;;) {
+			rank(w,source.index(p),salt,0.f);
+			size_t d=0;
+			while(d<source.axes() && p[d]==e.hi[d]) {
+				p[d]=e.lo[d];
+				++d;
+			}
+			if(d==source.axes()) break;
+			++p[d];
+		}
 	}
 	void save(unsigned cell,const Worker& w) {
 		counts[cell]=uint16_t(w.best.size());
 		for(size_t i=0;i<w.best.size();++i) lists[size_t(cell)*params.listSize+i]=w.best[i].index;
 	}
-	void initHardData(Image& di,const Lags& offsets) {
+	template<class Path>
+	void initHardData(Image& di,const Path& offsets) {
 		// Hard data have no sampled source. Seed their lists once from
 		// the centre and the nearby hard data, before the shared traversal.
 		Worker& w=workers.front();
+		qs_transform_utils::ThreadTransformCache cache;
 		for(unsigned cell=0;cell<cells;++cell) {
 			if(std::isnan(di._data[cell])) continue;
 			reset(w.event);
-			append(w.event,{{0,0,0}},cell,di._data[cell],1.f);
-			for(const auto& h:offsets) {
-				if(w.event.neighbors.size()==params.neighbors) break;
+			append(w.event,{},cell,di._data[cell],1.f);
+			auto view=g2s::simulation_detail::view(di,nullptr,cache,offsets,0,cell,0);
+			for(size_t i=0;w.event.neighbors.size()<params.neighbors && view.next(i);++i) {
 				unsigned other;
-				int scratch[3];
-				if(!di.indexWithDelta(other,cell,h,scratch) || std::isnan(di._data[other])) continue;
-				if(!append(w.event,lag(h),other,di._data[other],kernelWeight(lag(h)))) break;
+				if(!view.lookup(di,other,i,nullptr) || std::isnan(di._data[other])) continue;
+				const Point h=lag(view.offset(i));
+				if(!append(w.event,h,other,di._data[other],g2s::kernelWeightAtLag(_kernel,h.data()))) break;
 			}
 			normalize(w.event);
 			w.best.clear();
@@ -215,7 +234,7 @@ class EchoSamplingModule final: public SamplingModule {
 		auto& out=w.candidates;
 		out.clear();
 		auto add=[&](unsigned p) {
-			if(p!=missing && e.supports(source.coordinates(p))) out.push_back(p);
+			if(p!=missing && e.supports(source.coordinates(p),source.axes())) out.push_back(p);
 		};
 		for(const auto& v:e.neighbors) {
 			const size_t base=size_t(v.cell)*params.listSize;
@@ -233,8 +252,10 @@ class EchoSamplingModule final: public SamplingModule {
 		const bool early=threadSampleContext().pathIndex<=earlyUntil;
 		const unsigned count=early ? params.earlyCount : params.randomCount;
 		for(unsigned r=0;r<count;++r) {
-			Point p;
-			for(unsigned d=0;d<3;++d) p[d]=std::uniform_int_distribution<int>(e.lo[d],e.hi[d])(rng);
+			Point p{};
+			for(size_t d=0;d<source.axes();++d) p[d]=std::uniform_int_distribution<int>(e.lo[d],e.hi[d])(rng);
+			// Historical 2D fields consumed a draw for a singleton third axis.
+			if(source.axes()==2) (void)std::uniform_int_distribution<int>(0,0)(rng);
 			out.push_back(source.index(p));
 		}
 		for(unsigned r=0;r<params.valueCount;++r) {
@@ -275,8 +296,8 @@ class EchoSamplingModule final: public SamplingModule {
 			const unsigned end=std::min(i+batch,params.adaptiveCount);
 			// A batch boundary never resets the proposal counter.
 			for(;i<end;++i) {
-				Point q;
-				for(unsigned d=0;d<3;++d)
+				Point q{};
+				for(unsigned d=0;d<source.axes();++d)
 					q[d]=e.lo[d]+int(g2s::es::adaptiveDraw(params.seed,cell,i,d,e.hi[d]-e.lo[d]+1));
 				const unsigned p=source.index(q);
 				// Only a candidate still in the top M could enter twice.
@@ -290,7 +311,8 @@ class EchoSamplingModule final: public SamplingModule {
 	}
 
 public:
-	EchoSamplingModule(Image& training,Image& di,const Lags& offsets,const EchoParameters& options,
+	template<class Path>
+	EchoSamplingModule(Image& training,Image& di,const Path& offsets,const EchoParameters& options,
 	                   unsigned threads,unsigned hard,unsigned pathSize,const unsigned* indexMap,
 	                   Image* kernel=nullptr,Image* table=nullptr):
 		SamplingModule(nullptr,kernel),params(options),ti(training),source(ti),destination(di),
@@ -333,10 +355,10 @@ public:
 		reset(w.event);
 		const auto origin=destination.coordinates(cell);
 		for(size_t i=0;i<lags.size();++i) {
-			const auto h=lag(lags[i]);
+			const auto h=lag(lags[i].data());
 			Point q=origin;
-			for(unsigned d=0;d<3;++d) q[d]+=h[d];
-			if(!append(w.event,h,destination.index(q),values[i][0],kernelWeight(h))) break;
+			for(size_t d=0;d<source.axes();++d) q[d]+=h[d];
+			if(!append(w.event,h,destination.index(q),values[i][0],g2s::kernelWeightAtLag(_kernel,h.data()))) break;
 		}
 		if(w.event.neighbors.empty()) {
 			const size_t base=size_t(cell)*params.listSize;

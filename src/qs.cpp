@@ -52,6 +52,7 @@ typedef unsigned jobIdType;
 #include "CPUThreadAcceleratorDevice.hpp"
 
 #include "simulation.hpp"
+#include "compactNeighbors.hpp"
 #include "simulationAugmentedDim.hpp"
 #include "quantileSamplingModule.hpp"
 #include "jobReporting.hpp"
@@ -2173,8 +2174,10 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		break;
 	case vectorSim:
 		fprintf(reportFile, "%s\n", "vector sim");
-		matched=simulation(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
-			(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors, (!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, maxNK, withPathOptim, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
+		g2s::withNeighborPaths(pathPositionArray,DI,circularSimulation,transformContextPtr,[&](auto& paths){
+			matched=simulation(reportFile, DI, TIs, kernels, QSM, paths, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
+				(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors, (!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, maxNK, withPathOptim, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
+		});
 		break;
 	case augmentedDimSim:
 		fprintf(reportFile, "%s\n", "augmented dimension sim");

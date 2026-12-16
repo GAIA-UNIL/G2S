@@ -18,6 +18,7 @@
 #ifndef DATA_IMAGE_HPP
 #define DATA_IMAGE_HPP
 
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
@@ -334,6 +335,41 @@ class DataImage{
 			result*=_dims[i];
 		}
 		return result;
+	}
+
+	// Non-circular lookup. Decode a valid centre once, for lags bounded by
+	// reach. Coordinates are in image order (first axis varies fastest).
+	using AxisSizes=std::array<unsigned,MaxDimensions>;
+	struct DeltaOrigin {
+		AxisSizes coordinates;
+		unsigned cell;
+		bool interior;
+	};
+	DeltaOrigin deltaOrigin(unsigned cell,const AxisSizes& reach) const {
+		DeltaOrigin origin{{},cell,true};
+		for(size_t d=0;d<_dims.size();++d) {
+			const unsigned size=_dims[d];
+			const unsigned x=cell%size;
+			cell/=size;
+			origin.coordinates[d]=x;
+			origin.interior &= x>=reach[d] && size-x>reach[d];
+		}
+		return origin;
+	}
+
+	// h contains one signed component per image axis. A rejected neighbour
+	// leaves location untouched. Circular callers use the wrapping overload.
+	bool indexWithDelta(unsigned& location,const DeltaOrigin& c,const int* h) const {
+		if(!c.interior) {
+			for(size_t d=0;d<_dims.size();++d)
+				if(c.coordinates[d]+unsigned(h[d])>=_dims[d]) return false;
+		}
+		// Unsigned arithmetic handles negative displacements modulo the index
+		// range. For a valid neighbour the sum is its exact in-grid cell index.
+		unsigned delta=0;
+		for(size_t d=_dims.size();d-- > 0;) delta=delta*_dims[d]+unsigned(h[d]);
+		location=c.cell+delta;
+		return true;
 	}
 
 	inline bool indexWithDelta(unsigned &location, unsigned position, const std::vector<int> &deltaVect, int* externalMemory=nullptr){

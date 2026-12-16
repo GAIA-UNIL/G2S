@@ -45,6 +45,12 @@ class EchoCuda(unittest.TestCase):
                 for key in ("simulation", "indexmap"):
                     np.testing.assert_array_equal(gpu[key], cpu[key])
 
+    def test_unsupported_rank(self):
+        for shape in ((13,), (3, 4, 5, 6)):
+            ti = np.ones(shape, np.float32)
+            with self.subTest(shape=shape), self.assertRaisesRegex(Exception, "2D or 3D"):
+                simulate(ti, np.full_like(ti, np.nan), "-W_CUDA", 0)
+
     def test_explicit_cuda_errors(self):
         ti = np.arange(16*13, dtype=np.float32).reshape(16, 13)
         di = np.full((6, 9), np.nan, np.float32)

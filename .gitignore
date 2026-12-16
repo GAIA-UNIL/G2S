@@ -165,6 +165,15 @@ change_odc.md
 /test/echo_sampling/metal/*.metallib
 /test/qs_kernels/out/
 /test/qs_cuda/out/
+/test/echo_sampling/check_offsets
+/test/echo_sampling/check_offsets.exe
+/test/echo_sampling/check_offsets-san
+/test/echo_sampling/check_offsets-san.exe
+/test/echo_sampling/check_offsets*.dSYM/
+/test/qs_kernels/out/
+/test/qs_kernels/check_neighbors
+/test/qs_kernels/check_neighbors.exe
+/test/qs_kernels/check_neighbors-san
 /test/cache_io/out/
 
 # Machine-specific timing reports and traces

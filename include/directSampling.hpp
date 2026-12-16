@@ -11,6 +11,7 @@
 
 #include "samplingModule.hpp"
 #include "DataImage.hpp"
+#include "compactNeighbors.hpp"
 
 class DirectSamplingModule: public SamplingModule {
 private:
@@ -177,6 +178,7 @@ private:
 	inline float scoreCandidate(
 		g2s::DataImage& ti,
 		unsigned candidateIndex,
+		const g2s::CompactPath* search,
 		std::vector<std::vector<int> >& neighborArrayVector,
 		std::vector<std::vector<float> >& neighborValueArrayVector,
 		unsigned variableOfInterest,
@@ -192,10 +194,13 @@ private:
 		std::vector<float> categoricalMismatch(_types.size(),0.f);
 		std::vector<float> categoricalSupport(_types.size(),0.f);
 
+		const auto origin=search ? search->origin(ti,candidateIndex) : g2s::DataImage::DeltaOrigin{};
 		for (size_t neighbor = 0; neighbor < neighborArrayVector.size(); ++neighbor)
 		{
 			unsigned tiNeighborIndex=0;
-			if(!tiIndexWithDelta(ti,tiNeighborIndex,candidateIndex,neighborArrayVector[neighbor])){
+			const bool valid=search ? ti.indexWithDelta(tiNeighborIndex,origin,(*search)[neighbor])
+			                        : tiIndexWithDelta(ti,tiNeighborIndex,candidateIndex,neighborArrayVector[neighbor]);
+			if(!valid){
 				for (unsigned variable = 0; variable < ti._nbVariable && variable < neighborValueArrayVector[neighbor].size() && variable < _types.size(); ++variable)
 				{
 					const float observed=neighborValueArrayVector[neighbor][variable];
@@ -361,6 +366,12 @@ public:
 			return best;
 		}
 
+		// Pack this event once. Each candidate uses its own TI strides,
+		// even when several TIs have different sizes.
+		const size_t rank=(*_tis)[allowedTis.front()]._dims.size();
+		g2s::CompactPath event(rank);
+		const bool compact=!_circularTI && g2s::packNeighbors(event,neighborArrayVector,rank);
+
 		float bestScore=std::numeric_limits<float>::infinity();
 		bool foundAny=false;
 		for (size_t scan = 0; scan < maxScanned; ++scan)
@@ -379,7 +390,9 @@ public:
 				flattened-=cellCount;
 			}
 
-			const float score=scoreCandidate((*_tis)[tiId],index,neighborArrayVector,neighborValueArrayVector,variableOfInterest,kernel,context);
+			auto& ti=(*_tis)[tiId];
+			const auto* search=compact && ti._dims.size()==rank ? &event : nullptr;
+			const float score=scoreCandidate(ti,index,search,neighborArrayVector,neighborValueArrayVector,variableOfInterest,kernel,context);
 			if(score<bestScore){
 				bestScore=score;
 				best.TI=tiId;

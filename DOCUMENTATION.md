@@ -136,7 +136,20 @@ result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
 simulation, indices = result["simulation"], result["indexmap"]
 ```
 
-Use one fully informed, finite training image (TI) and one destination image (DI) of the same rank. Each image has one continuous (`-dt [0]`) or categorical (`-dt [1]`) variable. NumPy uses `(y, x)` or `(z, y, x)`. Image sizes may differ. Finite DI values stay fixed and NaNs request simulation. A simulated cell's `indexmap` entry indexes `ti.ravel()` from zero. Hard and masked cells carry the unsigned sentinel `4294967295`.
+Use one fully informed, finite training image (TI) and one destination image (DI) of the same rank. Each image has one continuous (`-dt [0]`) or categorical (`-dt [1]`) variable. The native image reader supports 1 to 16 spatial axes. The last NumPy axis varies fastest, as in `(y, x)` or `(z, y, x)`. TI and DI sizes may differ along any axis. Finite DI values stay fixed and NaNs request simulation. A simulated cell's `indexmap` entry indexes `ti.ravel()` from zero. Hard and masked cells carry the unsigned sentinel `4294967295`.
+
+This 13D example has two positions along every axis, giving 8,192 cells. The rank comes from the input arrays.
+
+```python
+shape = (2,) * 13
+ti = np.random.default_rng(42).random(shape, dtype=np.float32)
+di = np.full(shape, np.nan, np.float32)
+di.flat[0], di.flat[-1] = ti.flat[0], ti.flat[-1]
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [0],
+             "-n", 8, "-M", 6, "-R", 2, "-alpha", 1, "-penalty", 0.1,
+             "-s", 731, "-j", 4, "-silent")
+assert result["simulation"].shape == result["indexmap"].shape == shape
+```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -158,6 +171,18 @@ Use one fully informed, finite training image (TI) and one destination image (DI
 | `-kcoh` | absent | Optional alternative source indices in a float32 array shaped `ti.shape + (K,)`. Use -1 for absent entries. The TI may have at most 2²⁴ cells when using this table |
 
 `src/es.cpp` prepares the path, seeds and offsets. `simulation()` in `include/simulation.hpp` schedules workers, collects earlier informed neighbors, waits for dependencies and writes both outputs. `EchoSamplingModule` in `include/echoSampling.hpp` maintains a list for each cell. It initializes hard-data lists once and requests the empty-neighborhood callback to seed lists even at the first unconditional draw. An earlier cell's list is complete when the driver publishes its value.
+
+ES uses one signed coordinate per spatial axis. The radius is measured in grid cells using Euclidean distance. Each destination cell supplies its origin once to the non-circular `DataImage::indexWithDelta` lookup, which computes flat displacements from the DI dimensions. Candidate shifts and scores use the TI dimensions. At a boundary a rejected lag leaves the output index unchanged.
+
+The simulation path decides which DI cell to fill next. The **neighbour search path** decides which relative positions to probe around that cell. Before calling `simulation()`, [es.cpp](src/es.cpp) calls [buildOffsets()](include/echoOffsets.hpp) once. This setup is part of the G2S computation timer. Hard-data initialization and all workers share the resulting read-only coordinates.
+
+The builder visits nonzero integer offsets in increasing squared distance, breaking ties in native grid order with the first axis varying fastest. It writes one row of coordinates per offset into the same [CompactPath](include/simulationPath.hpp) used by ordinary QS and DS vector searches. At each cell the scheduler skips out-of-bounds offsets and checks which neighbours are informed. It stops at the requested neighbour count or the end of the search.
+
+An explicit kernel replaces the radius. The search stays inside the kernel bounds, skips the centre and accepts only positive finite weights. ES reads the weights directly from the kernel. ES keeps the list size proportional to the DI size. For rank `D` and `N` DI cells, it stores up to `max(2 * D, floor(N / D))` offsets, allowing at least the unit steps along each axis. If more offsets exist, the shared list ends at a complete squared distance. Workers that exhaust the list continue from the first omitted distance with a grid-clipped iterator. This limits storage without limiting the search radius or changing the order.
+
+QS and DS keep their own kernel priorities. In ordinary vector simulations they pack each ordered search path once, preserving equal-priority ties, the centre and the association with DS kernel weights. Circular destination grids (`-csim`), transformed searches, full simulation and augmented dimensions retain the original destination-grid traversal. DS packs the accepted neighbourhood once per sampled site and decodes each candidate centre with the corresponding TI dimensions. Circular training images (`-cti`) keep their original wrapping lookup. Run `make -C test/qs_kernels test` to check order, boundaries and dispatch.
+
+Run `make -C test/echo_sampling check` to compare the two lookups on small grids, including thin dimensions, invalid neighbours and interior cells. The test compares shared and on-demand searches against independent enumeration at ranks 1 through 16. It checks ties at the end of the shared list, empty kernels, asymmetric weights and the full 2D and 3D benchmark path sizes. This test runs without a server.
 
 For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. CPU candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
 
@@ -192,7 +217,7 @@ then by index. They accumulate continuous distances in neighbor order with
 floating-point contraction disabled. Repeatability checks target a fixed
 machine and build. C++ distributions can vary between standard libraries.
 
-With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
+With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover 13D propagation along the last G2S axis, agreement between a 13D radius and a matching kernel, fully active 16D grids, vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
 
 ### CUDA Echo Sampling
 

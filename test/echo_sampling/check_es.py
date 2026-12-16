@@ -23,6 +23,18 @@ class EchoSampling(unittest.TestCase):
         self.assertTrue(np.all(sources[~hard] < ti.size))
         np.testing.assert_array_equal(values[~hard], ti.ravel()[sources[~hard]])
 
+    def test_adaptive_rank(self):
+        for shape in ((31,), (3, 4, 5, 6)):
+            with self.subTest(shape=shape):
+                ti = np.random.default_rng(42).standard_normal(shape).astype(np.float32)
+                di = np.full(shape, np.nan, np.float32)
+                di.flat[::11] = 9
+                args = ("-n", 8, "-R-adaptive", 16, "-adaptive-batch", 4)
+                result = simulate(ti, di, *args)
+                self.check_sources(result, ti, di)
+                parallel = simulate(ti, di, *args, jobs=4)
+                np.testing.assert_array_equal(result["indexmap"], parallel["indexmap"])
+
     def test_schedule_independence(self):
         for shape, grid in [((11, 13), (8, 10)), ((7, 9, 11), (5, 6, 8))]:
             for categorical in (False, True):
@@ -42,6 +54,65 @@ class EchoSampling(unittest.TestCase):
                     for key in ("simulation", "indexmap"):
                         np.testing.assert_array_equal(many[key], one[key])
                         np.testing.assert_array_equal(optimized[key], one[key])
+
+    def test_nd_rank_and_schedule(self):
+        for shape in [(27,), (3, 5, 2, 4), (2,)*13, (2,)*16]:
+            with self.subTest(rank=len(shape)):
+                ti = np.random.default_rng(42).random(shape, dtype=np.float32)
+                di = np.full(shape, np.nan, np.float32)
+                di.flat[0], di.flat[-1] = ti.flat[0], ti.flat[-1]
+                options = ("-n", 8, "-M", 6, "-R", 2, "-alpha", 1, "-penalty", 0.1)
+                one = simulate(ti, di, *options)
+                many = simulate(ti, di, *options, jobs=4)
+                self.check_sources(one, ti, di)
+                for key in ("simulation", "indexmap"):
+                    np.testing.assert_array_equal(one[key], many[key])
+
+    def test_thirteenth_axis(self):
+        # The slowest axis is the thirteenth in G2S image order.
+        shape = (4,) + (2,)*12
+        ti = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+        di = np.full((3,) + shape[1:], np.nan, np.float32)
+        line = (slice(None),) + (0,)*12
+        di[line][0] = ti[line][1]
+        path = np.full_like(di, -np.inf)
+        path[line][1:] = [1, 2]
+        kernel = np.zeros((3,) + (1,)*12, np.float32)
+        kernel[0] = 1
+        result = simulate(ti, di, "-sp", path, "-ki", kernel, "-n", 1,
+                          "-M", 1, "-R", 0, "-k", 1, jobs=4)
+        np.testing.assert_array_equal(result["simulation"][line], ti[line][1:])
+        np.testing.assert_array_equal(result["indexmap"][line][1:], [8192, 12288])
+        masked = np.isneginf(path) & np.isnan(di)
+        self.assertTrue(np.all(np.isnan(result["simulation"][masked])))
+        self.assertTrue(np.all(result["indexmap"][masked] == np.iinfo(np.uint32).max))
+
+    def test_13d_radius_matches_explicit_kernel(self):
+        # Binary axes bound each lag to {-1, 0, 1}. Both inputs must produce
+        # the same neighbours in the same order, including distance ties.
+        shape = (2,)*13
+        ti = np.random.default_rng(9).integers(0, 3, shape).astype(np.float32)
+        di = np.full(shape, np.nan, np.float32)
+        di.flat[0], di.flat[-1] = ti.flat[0], ti.flat[-1]
+        d2 = sum(x*x for x in np.ogrid[(slice(-1, 2),)*13])
+        kernel = (d2 <= 4).astype(np.float32)
+        args = ("-n", 8, "-M", 5, "-R", 2)
+        ball = simulate(ti, di, *args, "-rmax", 2, categorical=True)
+        explicit = simulate(ti, di, *args, "-ki", kernel, jobs=4, categorical=True)
+        self.check_sources(ball, ti, di)
+        for key in ("simulation", "indexmap"):
+            np.testing.assert_array_equal(ball[key], explicit[key])
+
+    def test_weighted_kernel(self):
+        # The left observation proposes TI centre 1, the right proposes 4.
+        # Each misses the other observation by one, so the weights decide.
+        ti = np.array([0, 7, 9, 1, 8, 10], np.float32)
+        di = np.array([0, np.nan, 10], np.float32)
+        for weights, expected in [([2, 0, 1], 1), ([1, 0, 2], 4)]:
+            kernel = np.array(weights, np.float32)
+            result = simulate(ti, di, "-ki", kernel, "-n", 2, "-M", 1, "-R", 0, "-k", 1)
+            self.check_sources(result, ti, di)
+            self.assertEqual(result["indexmap"][1], expected)
 
     def test_echo_across_slices(self):
         # The only allowed lag points to the preceding slice. A unique hard
