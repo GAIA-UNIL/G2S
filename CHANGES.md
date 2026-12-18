@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-11
+
+- CPU QS can now rescore a fixed shortlist or adaptively check the remaining L1 lower bounds before the usual draw. Set `-cn 1 -l1refine 8` or `-cn 1 -l1refine adaptive`. Existing runs retain their original selection method.
+
 ## 2026-11-28
 
 - QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per continuous variable, with `-cn 1` (or `-cnorm 1`, the flag already used by AS and DS). L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.

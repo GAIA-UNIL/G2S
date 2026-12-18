@@ -218,6 +218,81 @@ static bool bruteForce(Scene &scene, unsigned position, const std::vector<bool> 
 	return true;
 }
 
+// Two continuous variables, independent weights, clipping, missing query
+// entries and fractional k. Compare the actual QSM selection with an
+// independent exhaustive spatial ranking, including the no-verbatim mask.
+static void checkRefinement(unsigned seed, g2s::L1WeightType type, bool ties){
+	Scene scene=makeScene(false,seed);
+	std::vector<g2s::L1Expansion> expansions={
+		g2s::makeL1Expansion(2,type,-2.f,5.f),
+		g2s::makeL1Expansion(3,type,10.2f,11.9f)
+	};
+	if(ties) std::fill_n(scene.ti._data,scene.ti.dataSize(),1.f);
+	std::vector<std::vector<conversionType>> channels;
+	std::vector<g2s::OperationMatrix> matrices;
+	std::vector<std::vector<std::vector<conversionType>>> constants;
+	std::vector<std::vector<std::vector<float>>> coefs;
+	scene.ti.generateCoefMatrix4Xcorr(matrices,channels,constants,coefs,false,{},expansions);
+	SharedMemoryManager smm(scene.ti._dims);
+	auto converted=scene.ti.convertInput4Xcorr(smm._fftSize,false,{},expansions);
+	for(auto& variable:converted) for(auto& channel:variable) smm.addVariable(channel._data);
+	CPUThreadDevice device(&smm,matrices,1,false,false);
+	device.setTrueMismatch(false);
+	std::vector<ComputeDeviceModule*> devices[1]={{&device}};
+	QuantileSamplingModule sampler(devices,&scene.kernel,5.f,channels,constants,coefs,true,true,1);
+
+	std::vector<std::pair<double,unsigned>> reference;
+	for(unsigned pos=0;pos<scene.ti.dataSize()/2;++pos){
+		double distance=0.;
+		bool fits=true;
+		for(size_t j=0;j<scene.neighborOffsets.size();++j){
+			unsigned t;
+			if(!scene.ti.indexWithDelta(t,pos,scene.neighborOffsets[j])){ fits=false; break; }
+			for(unsigned v=0;v<2;++v){
+				const float q=scene.neighborValues[j][v];
+				if(std::isnan(q)) continue;
+				const auto& e=expansions[v];
+				const double a=std::clamp(q,e.lowerBound,e.upperBound);
+				const double b=std::clamp(scene.ti._data[2*t+v],e.lowerBound,e.upperBound);
+				distance+=kernelWeight(scene,scene.neighborOffsets[j],v)*std::abs(a-b);
+			}
+		}
+		if(fits) reference.emplace_back(distance,pos);
+	}
+	std::sort(reference.begin(),reference.end());
+	std::vector<g2s::DataImage> images;
+	images.push_back(std::move(scene.ti));
+	g2s::L1Refinement config;
+	config.adaptive=true;
+	config.width=8;
+	config.prepare(images,expansions);
+	sampler.setL1Refinement(config);
+	const SamplingModule::matchLocation excluded{0,reference[0].second};
+	auto select=[&](){
+		return sampler.distribution(scene.neighborOffsets,scene.neighborValues,0.93f,excluded,0,0,false,0,1.2f);
+	};
+	auto result=select();
+	CHECK(result.size()==2,"expected two candidates for k=1.2");
+	if(result.size()!=2) return;
+	CHECK(result[0].index!=result[1].index,"duplicate refined position");
+	for(unsigned r=0;r<2;++r){
+		CHECK(result[r].index!=excluded.index,"excluded candidate re-entered search");
+		if(!ties) CHECK(result[r].index==reference[r+1].second,"adaptive rank %u differs from brute force",r);
+	}
+	auto draw=sampler.sample(scene.neighborOffsets,scene.neighborValues,0.93f,excluded,0,false,0,1.2f);
+	CHECK(draw.index==result[1].index,"fractional k did not select the runner-up");
+	config.adaptive=false;
+	config.width=device.getErrorsArraySize();
+	sampler.setL1Refinement(config);
+	auto full=select();
+	CHECK(full.size()==2 && result[0].index==full[0].index && result[1].index==full[1].index,
+	      "adaptive and exhaustive tie-breaking differ");
+	config.width=1;
+	sampler.setL1Refinement(config);
+	auto fixed=select();
+	CHECK(fixed.size()==2 && fixed[0].index!=fixed[1].index,"shortlist did not expand to ceil(k)");
+}
+
 int main(){
 	// 1. weights: Fourier lower bound and minimax
 	printf("weights of the expansion, error on |d| for d in [-1,1]\n");
@@ -367,6 +442,10 @@ int main(){
 		CHECK(arg.count("-k")==1 && arg.count("-dt")==1,"regular flags are lost");
 		printf("negative values are read as values on the command line\n");
 	}
+
+	for(unsigned seed=1;seed<=12;++seed)
+		checkRefinement(seed,seed%2 ? g2s::L1_FOURIER : g2s::L1_MINIMAX,seed==12);
+	printf("weighted refinement, exclusions, ties, clamping and fractional k checked\n");
 
 	if(failures){
 		fprintf(stderr,"%d failure(s)\n",failures);

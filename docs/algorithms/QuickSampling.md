@@ -57,6 +57,7 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-l1k` | Number of harmonics K &ge; 1 of the L1 expansion, default 3. See [L1 mismatch](#l1-mismatch-for-continuous-variables) for the accuracy and the cost. One value or one per continuous variable. | |
 | `-l1w` | Weights of the harmonics of the L1 expansion: `minimax` (default) or `fourier`. One value or one per continuous variable. | |
 | `-l1r` | Range `min:max` that the L1 expansion maps to [0, 1], or `auto` (default). One value or one per continuous variable. | |
+| `-l1refine` | Optional [direct L1 rescoring](#refining-candidates-with-direct-l1) in CPU QS. Accepts `off` (default), a positive integer or `adaptive`. | |
 
 ### L1 mismatch for continuous variables
 
@@ -80,6 +81,20 @@ QS needs a mismatch that can be written as a sum of cross-correlations. For L2 t
 |d| = (4/&pi;&sup2;) &sum;<sub>m&ge;0</sub> (1 &minus; cos((2m+1)&pi;d)) / (2m+1)&sup2;
 
 and each cosine separates into cos(k&pi;T)cos(k&pi;S) + sin(k&pi;T)sin(k&pi;S). QS keeps the first K harmonics (`-l1k`), which adds a cosine and a sine channel per harmonic to the same decomposition as L2 and the categorical variables. Kernel weights, missing values in the training image, multiple training images and multivariate simulations therefore work as with L2.
+
+#### Refining candidates with direct L1
+
+The single `-l1refine` setting applies to the whole query. It leaves the sampling parameter `-k` unchanged. With `-k 1.2`, for example, QS can draw either of the first two ranked candidates.
+
+- `-cn 1` or `-cn 1 -l1refine off` keeps the original cosine ranking.
+- `-cn 1 -l1k 2 -l1refine 8` computes four FFT channels per variable and evaluates the eight leading positions per eligible training image by direct weighted absolute differences. It can miss a better position outside this shortlist. The width increases to at least the local rounded-up k.
+- `-cn 1 -l1refine adaptive` starts with eight positions per image, again keeping at least the rounded-up k. QS then checks every other position where the lower bound could beat or tie the current last retained score. As better positions enter the selection, that threshold decreases. In the worst case every valid position needs checking.
+
+Both modes use the original training-image offsets and kernel, skip missing query values, respect candidate exclusions, and clamp both values to the range used by the expansion. Output values remain unchanged by clamping. Ties in direct scores use seeded tie-breaking. Use complete non-circular training images, continuous L1 variables only and finite non-negative weights on included lags. GPU and augmented-dimension searches are unsupported.
+
+Adaptive pruning is exact in real arithmetic for valid lower bounds. The implementation compensates for possible overshoot between fit points using a curvature bound and adds a safety margin for single-precision FFT roundoff. This margin is empirical. For an exhaustive cross-check on a small image, set the shortlist width at least as large as the padded FFT grid.
+
+Run `make -C test/qs_l1` for comparisons with brute force and `make -C test/qs_l1 replay` for the CPU query driver. Its input format is described in `test/qs_l1/replay.cpp`. After building QS, run `python3 test/qs_l1/check_cli.py` with NumPy installed to compare adaptive and exhaustive simulations and index maps in 2D and 3D.
 
 #### Approximation error and cost
 

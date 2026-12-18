@@ -369,6 +369,7 @@ void printHelp(){
 	printf ("Required: -ti <training image> -di <destination image> -dt <types> -k <candidates> -n <neighbors>\n");
 	printf ("Common: -ki <kernel> -sp <path> -s <seed> -j <threads> -fs --forceSimulation -cti -csim\n");
 	g2s::printL1Help();
+	printf ("  -l1refine <off|M|adaptive>  rescore M candidates per TI with exact L1, or start with 8 and check remaining lower bounds (CPU, complete non-circular TIs, all variables L1)\n");
 	printf ("Local controls: -ii <ti index map> -ni <neighbor-count map> -kii <kernel-index map> -kvi <candidate-count map>\n");
 	printf ("Deterministic search-pattern transforms, CPU only:\n");
 	printf ("  -rmi <rotation map>  2D: 1 channel angle in radians; 3D: 4 channels quaternion (qx,qy,qz,qw)\n");
@@ -835,6 +836,25 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 
 	// mismatch of the continuous variables: -cn, with the settings of the L1 cosine expansion
 	g2s::L1Options l1Options=g2s::readL1Options(arg, reportFile, run);
+	g2s::L1Refinement refinement;
+	if(arg.count("-l1refine")){
+		const std::string mode=arg.find("-l1refine")->second;
+		bool valid=arg.count("-l1refine")==1;
+		if(mode=="adaptive"){
+			refinement.width=8;
+			refinement.adaptive=true;
+		}else if(mode!="off"){
+			char* end=nullptr;
+			const unsigned long width=std::strtoul(mode.c_str(),&end,10);
+			if(mode.empty() || mode[0]=='-' || *end || !width || width>=std::numeric_limits<unsigned>::max()) valid=false;
+			else refinement.width=unsigned(width);
+		}
+		if(!valid){
+			fprintf(reportFile,"-l1refine requires one value: off, a positive integer or adaptive\n");
+			return 1;
+		}
+		arg.erase("-l1refine");
+	}
 
 	//add extra paremetre here
 	float alpha=0;
@@ -1551,6 +1571,28 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	// L1 variables: the continuous variables requested with -cn 1 get a cosine expansion
 	std::vector<g2s::L1Expansion> l1Expansions;
 	if(!g2s::makeL1Expansions(l1Options, TIs, DI, reportFile, l1Expansions)) return 0;
+	if(refinement.width){
+		if(withGPU || cudaRequested || needCrossMeasurement || considerTiAsCircular || augmentedDimensionSimulation ||
+		   !std::all_of(l1Expansions.begin(),l1Expansions.end(),[](const g2s::L1Expansion& e){
+			   return e.active() && e.range()>0 && std::isfinite(e.range());
+		   })){
+			fprintf(reportFile,"-l1refine requires CPU QS, complete non-circular TIs, no -adsim and -cn 1 for every variable with a finite positive range\n");
+			return 1;
+		}
+		for(auto& kernel:kernels){
+			for(unsigned j=0;j<kernel.dataSize();++j){
+				const float w=kernel._data[j];
+				if(std::isnan(kernel._data[j-j%kernel._nbVariable])) continue; // masked lag
+				if(!std::isfinite(w) || w<0.f){
+					fprintf(reportFile,"-l1refine requires finite non-negative weights at every included lag\n");
+					return 1;
+				}
+			}
+		}
+		refinement.prepare(TIs,l1Expansions);
+		fprintf(reportFile,"L1 refinement: %s, initial width %u per TI (at least ceil(k))\n",
+		        refinement.adaptive ? "adaptive" : "fixed", refinement.width);
+	}
 
 	std::vector<std::vector<conversionType> > conversionTypeVectorMainVector;
 	std::vector<g2s::OperationMatrix> coefficientMatrix;
@@ -1622,6 +1664,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	}
 
 	QuantileSamplingModule QSM(computeDeviceModuleArray,(kernels.size()==1 ? &kernels[0]:nullptr),nbCandidate,conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, noVerbatim, !needCrossMeasurement, nbThreads, nbThreadsOverTi, nbThreadsLastLevel, useUniqueTI4Sampling);
+	if(refinement.width) QSM.setL1Refinement(refinement);
 
 	std::vector<g2s_path_index_t> posteriorPath;
 	const g2s_path_index_t maxPosteriorValue=std::numeric_limits<g2s_path_index_t>::max();

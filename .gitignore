@@ -157,3 +157,6 @@ change_odc.md
 /build/fftw-simd/cache/
 /build/fftw-simd/install/
 /test/qs_kernels/out/
+# Local query streams and result files for the L1 replay driver
+/test/qs_l1/*.queries
+/test/qs_l1/*.matches

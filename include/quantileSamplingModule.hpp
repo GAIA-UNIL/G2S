@@ -20,9 +20,11 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include "samplingModule.hpp"
 #include "AcceleratorDevice.hpp"
 #include "fKst.hpp"
+#include "l1Refinement.hpp"
 
 
 
@@ -40,6 +42,7 @@ class QuantileSamplingModule: public SamplingModule {
 
 private:
 	float _k;
+	g2s::L1Refinement _refinement;
 	bool _completeTIs=true;
 	unsigned _nbThreadOverTI=1;
 	unsigned _threadRatio=1;
@@ -83,6 +86,8 @@ public:
 		_conversionCoefVectorConstVector=conversionCoefVectorConstVector;
 	}
 
+	void setL1Refinement(const g2s::L1Refinement& config){ _refinement=config; }
+
 	~QuantileSamplingModule(){
 		for (size_t i = 0; i < _errors.size(); ++i)
 		{
@@ -121,6 +126,12 @@ public:
 		//fKst::findKSmallest(_errors,3,extendK, localErrors, localPosition);
 
 		unsigned selectedIndex=int(floor(seed*localk*(ceil(vectorSize/localk)/vectorSize)));
+		if(_refinement.width){
+			selectedIndex=std::min(selectedIndex,unsigned(extendK-1));
+			while(selectedIndex && errors[localPosition[selectedIndex]]==-INFINITY) --selectedIndex;
+			if(errors[localPosition[selectedIndex]]==-INFINITY)
+				throw std::runtime_error("L1 refinement: no admissible candidate for the selected pattern");
+		}
 		unsigned selectedTI=localPosition[selectedIndex]/extendK;
 		//fprintf(stderr, "mask : %f\n", (_cdmV[moduleID][selectedTI]->getCrossErrorArray())[encodedPosition[localPosition[selectedIndex]]]);
 		//fprintf(stderr, "position %d \n",encodedPosition[localPosition[selectedIndex]] );
@@ -167,6 +178,7 @@ public:
 		for (int i = 0; i < extendK; ++i)
 		{
 			// unsigned selectedIndex=idTI4Sampling*extendK+i;//int(floor(seed*_k*(ceil(vectorSize/_k)/vectorSize)));
+			if(_refinement.width && errors[localPosition[i]]==-INFINITY) break;
 			unsigned selectedTI=localPosition[i]/extendK;
 			unsigned indexInTI=_cdmV[moduleID][selectedTI]->cvtIndexToPosition(encodedPosition[localPosition[i]]);
 			matchLocation result;
@@ -320,6 +332,7 @@ private:
 		}
 
 		int extendK=int(ceil(localk));
+		g2s::L1Search search;
 		
 		//#pragma omp parallel for default(none) num_threads(localNbThreadOverTI) /*proc_bind(close)*/ firstprivate(seed, extendK,errors,encodedPosition,vectorSize,delta,moduleID,verbatimRecord,variableOfInterest) shared(updated, neighborArrayVector, convertedNeighborValueArrayVector, cumulatedVariablesCoefficient) 
 		for (unsigned int i = 0; i < vectorSize; ++i)
@@ -358,6 +371,12 @@ private:
 							_cdmV[moduleID][i]->setValueInErrorArrayWithRadius(_cdmV[moduleID][i]->cvtPositionToIndex(verbatimRecord.index), -INFINITY, verbatimRadius);
 					}
 					
+					if(_refinement.width){
+						search.add(_refinement,i,*_cdmV[moduleID][i],*kernel,neighborArrayVector,
+						           neighborValueArrayVector,extendK,seedFromUnitFloat(seed));
+						continue;
+					}
+
 					// The array is searched in nbChunks pieces, one per last-level thread, then merged.
 					// GCC-compatible compilers run this section serially (some GCC versions produced
 					// crashing code for the parallel region): there the whole array is a single chunk.
@@ -414,6 +433,7 @@ private:
 				}
 			}
 		}
+		if(_refinement.width) search.writeRanks(errors,encodedPosition,extendK);
 	}
 };
 

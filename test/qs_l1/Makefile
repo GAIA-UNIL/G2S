@@ -1,7 +1,7 @@
 REPO_ROOT := $(abspath ../..)
 CXX ?= c++
 OUT := $(CURDIR)/out/qs_l1_test
-SRCS := qs_l1_test.cpp $(REPO_ROOT)/src/DataImage.cpp $(REPO_ROOT)/src/sharedMemoryManager.cpp $(REPO_ROOT)/src/CPUThreadDevice.cpp $(REPO_ROOT)/src/AcceleratorDevice.cpp
+SRCS := $(REPO_ROOT)/src/DataImage.cpp $(REPO_ROOT)/src/sharedMemoryManager.cpp $(REPO_ROOT)/src/CPUThreadDevice.cpp $(REPO_ROOT)/src/AcceleratorDevice.cpp
 
 BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
 ifneq ($(BREW_PREFIX),)
@@ -17,16 +17,20 @@ else
 	OMP_LIBS ?=
 endif
 
-.PHONY: all test clean
+.PHONY: all test replay clean
 
 all: test
 
 test: $(OUT)
 	$(OUT)
 
-$(OUT): $(SRCS) $(wildcard $(REPO_ROOT)/include/*.hpp)
+replay: $(CURDIR)/out/replay
+
+$(CURDIR)/out/replay: replay.cpp
+$(OUT): qs_l1_test.cpp
+$(OUT) $(CURDIR)/out/replay: $(SRCS) $(wildcard $(REPO_ROOT)/include/*.hpp)
 	@mkdir -p $(dir $@)
-	$(CXX) -std=c++17 -O2 -Wno-deprecated -Wno-vla-extension $(OMP_FLAGS) -DG2S_PATH_INDEX_TYPE=unsigned -I$(REPO_ROOT)/include $(EXTRA_INC) $(SRCS) -o $@ $(EXTRA_LIB) -lfftw3f_threads -lfftw3f -lz -lpthread $(OMP_LIBS)
+	$(CXX) -std=c++17 -O2 -Wno-deprecated -Wno-vla-extension $(OMP_FLAGS) -DG2S_PATH_INDEX_TYPE=unsigned -I$(REPO_ROOT)/include $(EXTRA_INC) $(filter %.cpp,$^) -o $@ $(EXTRA_LIB) -lfftw3f_threads -lfftw3f -lz -lpthread $(OMP_LIBS)
 
 clean:
 	rm -rf $(CURDIR)/out
