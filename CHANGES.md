@@ -3,7 +3,8 @@
 ## 1.1.0 (unreleased)
 
 - Added header-only XXH3-128 cache keys for image and JSON uploads and native output files. The shared interfaces negotiate SHA-256 compatibility with older servers.
-- Use gzip level 1 for new native index maps. Other compressed images retain the default gzip setting.
+- Added `-storage fast|stored|compact` across native workers, with write timings and failure reporting for result files and links. ES defaults to `fast` (gzip levels 1 and 0 for simulations and index maps). Other workers default to `compact` (default gzip and level 1).
+- Wake the idle server on incoming requests and keep the 10 ms timeout for checking worker completion.
 - Check completion every 50 ms in native clients while keeping progress and log refreshes at 600 ms and collecting the final update.
 - Removed duplicate output writes and the automatic numeric, `id_`, `nw_` and `path_` aliases. Use numbered `im_<position>_<job>` artifacts or explicit CLI aliases. Positional interface returns remain available.
 - Added an optional CUDA plugin for conditional and unconditional 2D and 3D Echo Sampling, with visible device selection by ordinal or GPU UUID.

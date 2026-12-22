@@ -99,21 +99,22 @@ char* copyValidatedRaw(const std::vector<char>& data, size_t* outSize){
 }
 
 #ifndef G2S_BROWSER_BUILD
-void createLink(const std::string& target, const std::string& name){
+bool createLink(const std::string& target, const std::string& name){
 #ifndef _WIN32
-	if(name==target || symlink(target.c_str(),name.c_str())==0) return;
+	if(name==target || symlink(target.c_str(),name.c_str())==0) return true;
 	// Repeated CLI job IDs and autosave names may already point to an older
 	// result. Replace links only, never a regular payload.
 	struct stat info;
 	if(errno==EEXIST && lstat(name.c_str(),&info)==0 && S_ISLNK(info.st_mode)){
 		const std::string temp=name+".tmp."+std::to_string(getpid());
 		if(symlink(target.c_str(),temp.c_str())==0){
-			if(rename(temp.c_str(),name.c_str())==0) return;
+			if(rename(temp.c_str(),name.c_str())==0) return true;
 			unlink(temp.c_str());
 		}
 	}
 	fprintf(stderr,"unable to link output '%s': %s\n",name.c_str(),strerror(errno));
 #endif
+	return false;
 }
 
 #endif
@@ -144,7 +145,7 @@ char* loadRawData(const char * hash, size_t* outSize){
 }
 
 #ifndef G2S_BROWSER_BUILD
-char* writeRawData(char* data, bool compressed, g2s::GzipLevel level){
+char* writeRawData(char* data, bool compressed, g2s::GzipOptions gzip){
 	if(!data) return nullptr;
 	const size_t fullSize=*reinterpret_cast<const size_t*>(data);
 	if(!g2s::DataImage::validateSerializedData(data,fullSize)) return nullptr;
@@ -152,7 +153,7 @@ char* writeRawData(char* data, bool compressed, g2s::GzipLevel level){
 	const std::string base=std::string("/tmp/G2S/data/")+key.data()+".bgrid";
 #ifndef _WIN32
 	const std::string path=base+(compressed ? ".gz" : "");
-	if(g2s::cache::storePayload(path.c_str(),data,fullSize,false,compressed,level)<0){
+	if(g2s::cache::storePayload(path.c_str(),data,fullSize,false,compressed,gzip)<0){
 		fprintf(stderr,"unable to store image '%s'\n",path.c_str());
 		return nullptr;
 	}

@@ -58,13 +58,17 @@ G2S uses the bundled, header-only XXH3-128 implementation for image and JSON cac
 
 Each result is written once. Use the names in `result["artifacts"]` or `im_<position>_<job>` for direct file access. The automatic `<job>`, `id_<job>`, `nw_<job>` and `path_<job>` filenames have been retired. Explicit native output names such as `-o` and `-oi` are links to the same stored object. The `-legacy_output` option still returns positional results.
 
-Native workers use gzip level 1 for new `indexmap` files and default gzip for simulation images. Rebuild the worker executables to enable this change. Existing cache entries remain readable.
+All native algorithms use `-storage fast|stored|compact` for result files. ES defaults to `fast`. QS, DS and the other native workers default to `compact`. Pass `"-storage", "fast"` in a Python call to use gzip level 1 for images and level 0 for index maps. Choose `stored` for level 0 on every output or `compact` for smaller files. All modes keep the `.bgrid.gz` format and reuse existing cache entries.
+
+Rebuild the workers you use to enable `-storage`. Rebuild and restart `g2s_server` to pick up faster handling of incoming requests.
 
 See [cache format, compatibility and tests](DOCUMENTATION.md#cache-keys-and-output-files).
 
 ### Measuring simulation overhead
 
 For QS and ES, **worker time** runs from launching the executable until it exits. Subtract the algorithm time reported by the worker to get its overhead, then divide by worker time for the overhead fraction. This includes setup, input reads, output writes and cleanup. The [standalone QS benchmark](benchmark/qs_benchmark.py) times the executable directly.
+
+Native workers report the selected mode in `result["storage"]` and the time spent writing each result separately. In Python, compare `float(result["output_write_ms"])` with `1000 * result["time"]` to see total write and simulation time in milliseconds.
 
 **Client time** also includes uploads, queueing, waiting for completion and fetching results. The native clients check for completion on a 50 ms interval. Rebuild the client to pick up the shorter interval. Use fresh output seeds and report whether inputs were cached when comparing runs.
 

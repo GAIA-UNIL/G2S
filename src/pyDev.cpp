@@ -74,6 +74,7 @@ void printHelp() {
 	       "Python environment: a shebang line in the algorithm file (#!/path/to/env/bin/python or\n"
 	       "#!/usr/bin/env python3.14t) selects it; otherwise the Python pyDev was built against.\n"
 	       "G2S_PYDEV_ALGO_DIR overrides the folder searched for -pa names.\n");
+	g2s::reporting::printStorageHelp();
 }
 
 std::string directoryOf(const std::string& path);
@@ -298,6 +299,8 @@ int main(int argc, char const* argv[]) {
 	};
 
 	if (arg.count("-h") >= 1 || arg.count("--help") >= 1) { printHelp(); return 0; }
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 	for (int i = 0; i < argc; ++i) fprintf(reportFile, "%s ", argv[i]);
 	fprintf(reportFile, "\n");
 
@@ -562,9 +565,6 @@ int main(int argc, char const* argv[]) {
 		snprintf(fill, sizeof(fill), "%.1f", double(stats.predictedNodes) / double(stats.pythonCalls));
 		g2s::reporting::recordMetric(reportFile, "batch_average_size", fill);
 	}
-	g2s::reporting::markFinished(reportFile, time);
-
-	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",indexImage,outputIndexFilename);
-	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
-	return 0;
+	return outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",indexImage,outputIndexFilename},
+	                                              {1,"simulation",DI,outputFilename}}) ? 0 : 1;
 }

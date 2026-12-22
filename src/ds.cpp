@@ -32,6 +32,7 @@ void printHelp(){
 	printf("Native Direct Sampling (DS)\n");
 	printf("Required: -ti <training image> -di <destination image> -dt <types> -th <threshold> -f <exploration ratio> -n <neighbors>\n");
 	printf("Optional: -wPO enables vector simulation path optimization, matching the QS flag behavior\n");
+	g2s::reporting::printStorageHelp();
 }
 
 static bool parsePositiveFloatList(const std::string& rawValue, const char* flagName, FILE* reportFile, std::vector<float>& values){
@@ -301,6 +302,8 @@ int main(int argc, char const *argv[]) {
 	}
 	arg.erase("-h");
 	arg.erase("--help");
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 
 	for (int i = 0; i < argc; ++i)
 	{
@@ -867,12 +870,10 @@ int main(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n",time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n",time);
 	g2s::reporting::recordMetric(reportFile,"duration_ms",std::to_string((long long)time));
-	g2s::reporting::markFinished(reportFile,time);
-
-	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
-	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
+	const bool written=outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",id,outputIndexFilename},
+	                                                           {1,"simulation",DI,outputFilename}});
 
 	free(seedForIndex);
 	free(simulationPathIndex);
-	return 0;
+	return written ? 0 : 1;
 }

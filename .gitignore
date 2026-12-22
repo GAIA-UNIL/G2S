@@ -43,6 +43,7 @@ fKst_neon_regression*
 .g2s-cli-repro/
 .g2s-data-repro/
 .g2s-security-repro/
+.g2s-storage-repro/
 g2s_server*.log
 /tmp/G2S/
 # Local shared runtime root used by the default server storage path

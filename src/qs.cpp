@@ -368,6 +368,7 @@ void printHelp(){
 	printf ("Required: -ti <training image> -di <destination image> -dt <types> -k <candidates> -n <neighbors>\n");
 	printf ("Common: -ki <kernel> -sp <path> -s <seed> -j <threads> -fs --forceSimulation -cti -csim\n");
 	g2s::printL1Help();
+	g2s::reporting::printStorageHelp();
 	printf ("  -l1refine <off|M|adaptive>  rescore M candidates per TI with exact L1, or start with 8 and check remaining lower bounds (CPU, complete non-circular TIs, all variables L1)\n");
 	printf ("Local controls: -ii <ti index map> -ni <neighbor-count map> -kii <kernel-index map> -kvi <candidate-count map>\n");
 	printf ("Deterministic search-pattern transforms, CPU only:\n");
@@ -454,6 +455,8 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	if(reportFile!=nullptr){
 		g2s::reporting::markStarted(reportFile, "qs");
 	}
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 
 	for (int i = 0; i < argc; ++i)
 	{
@@ -2303,8 +2306,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n", time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n", time);
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)time));
-	if(matched) g2s::reporting::markFinished(reportFile, time);
-	else g2s::reporting::recordError(reportFile, "QS: no valid candidate for the pattern after masking");
+	if(!matched) g2s::reporting::recordError(reportFile, "QS: no valid candidate for the pattern after masking");
 
 	// free memory
 
@@ -2329,14 +2331,15 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		saveThread.join();
 	}
 
+	bool written=false;
 	if(matched && usePaddedDomain){
 		g2s::DataImage croppedId=qs_padding_utils::cropDataImageCenter(id,spatialPadding,outputDims);
 		g2s::DataImage croppedDI=qs_padding_utils::cropDataImageCenter(DI,spatialPadding,outputDims);
-		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",croppedId,outputIndexFilename);
-		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",croppedDI,outputFilename);
+		written=outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",croppedId,outputIndexFilename},
+		                                               {1,"simulation",croppedDI,outputFilename}});
 	}else if(matched){
-		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
-		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
+		written=outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",id,outputIndexFilename},
+		                                               {1,"simulation",DI,outputFilename}});
 	}
 
 	free(simulationPathIndex);
@@ -2380,7 +2383,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	distributedContext.reset();
 #endif
 
-	return matched ? 0 : 1;
+	return written ? 0 : 1;
 }
 
 #ifndef G2S_QS_NO_MAIN

@@ -25,6 +25,7 @@
 #include <iostream>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <vector>
 #include "utils.hpp"
 #include "typeDefine.hpp"
@@ -32,8 +33,8 @@
 #include "OperationMatrix.hpp"
 
 char* loadRawData(const char * hash, size_t* outSize=nullptr);
-char* writeRawData(char* data, bool compressed=false, g2s::GzipLevel level=g2s::GzipLevel::Default);
-void createLink(const std::string& target, const std::string& name);
+char* writeRawData(char* data, bool compressed=false, g2s::GzipOptions gzip={});
+bool createLink(const std::string& target, const std::string& name);
 
 namespace g2s{
 
@@ -146,6 +147,7 @@ class DataImage{
 
 		size_t fullSize=sizeof(fullSize)+sizeof(unsigned)*(1+_dims.size()+1+_types.size()+1)+dataSize()*sizeof(float);
 		char* raw=(char*)malloc(fullSize);
+		if(!raw) throw std::bad_alloc();
 		size_t index=0;
 		*((size_t*)(raw+4*index))=fullSize;
 		index+=sizeof(fullSize)/4;
@@ -280,44 +282,47 @@ class DataImage{
 		_data=nullptr;		
 	}
 
-	inline void write(const std::string& filename, bool compressed=true, const std::string& alias="",
-	                  GzipLevel level=GzipLevel::Default){
+	inline bool write(const std::string& filename, bool compressed=true, const std::string& alias="",
+	                  GzipOptions gzip={}){
 		if(!isSafeDataImageName(filename)){
 			fprintf(stderr, "invalid DataImage name '%s': use only letters, digits, '_', '.', or '-'\n",filename.c_str());
-			return;
+			return false;
 		}
 #ifdef G2S_BROWSER_BUILD
 		// MEMFS is private to the Web Worker. Write an uncompressed temporary
 		// bgrid so repeated jobs can remove it instead of retaining hashed copies.
 		(void)compressed;
 		(void)alias;
-		(void)level;
+		(void)gzip;
 		char* raw=serialize();
 		const size_t fullSize=*reinterpret_cast<size_t*>(raw);
 		char fullFilename[2048];
 		snprintf(fullFilename,sizeof(fullFilename),"/tmp/G2S/data/%s.bgrid",filename.c_str());
 		FILE* output=fopen(fullFilename,"wb");
+		bool ok=false;
 		if(output){
-			(void)fwrite(raw,1,fullSize,output);
-			fclose(output);
+			ok=fwrite(raw,1,fullSize,output)==fullSize;
+			ok=fclose(output)==0 && ok;
 		}else{
 			fprintf(stderr,"unable to write DataImage '%s'\n",fullFilename);
 		}
 		free(raw);
-		return;
+		return ok;
 #else
 		char* raw=serialize();
-		char* outputName=writeRawData(raw,compressed,level);
+		char* outputName=writeRawData(raw,compressed,gzip);
 		free(raw);
-		if(!outputName) return;
+		if(!outputName) return false;
 		const std::string suffix=compressed ? ".bgrid.gz" : ".bgrid";
 		const std::string target=std::string("/tmp/G2S/data/")+outputName+suffix;
 		free(outputName);
-		createLink(target, "/tmp/G2S/data/"+filename+suffix);
+		if(!createLink(target, "/tmp/G2S/data/"+filename+suffix)) return false;
 		if(!alias.empty() && alias!=filename){
-			if(isSafeDataImageName(alias)) createLink(target, "/tmp/G2S/data/"+alias+suffix);
-			else fprintf(stderr, "invalid DataImage alias '%s'\n",alias.c_str());
+			if(isSafeDataImageName(alias)) return createLink(target, "/tmp/G2S/data/"+alias+suffix);
+			fprintf(stderr, "invalid DataImage alias '%s'\n",alias.c_str());
+			return false;
 		}
+		return true;
 #endif
 	}
 

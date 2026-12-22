@@ -25,7 +25,7 @@ inline bool reusePayload(const char* path){
 // Called with validated, size-bounded payloads. Return 0 for a new file,
 // 1 for a cache hit and -1 for an error, matching the UPLOAD protocol.
 inline int storePayload(const char* path, const char* data, size_t size, bool force, bool compressed,
-                        GzipLevel level=GzipLevel::Default){
+                        GzipOptions gzip={}){
 	if(!force && reusePayload(path)) return 1;
 	char temp[]="/tmp/G2S/data/.payload.XXXXXX";
 	const int fd=mkstemp(temp);
@@ -33,9 +33,13 @@ inline int storePayload(const char* path, const char* data, size_t size, bool fo
 
 	bool ok=false;
 	if(compressed){
-		gzFile file=gzdopen(fd,level==GzipLevel::Fastest ? "wb1" : "wb");
+		// Level zero keeps the gzip framing, checksum and existing cache names.
+		const char* mode=gzip.level==GzipLevel::Stored ? "wb0" :
+		                 gzip.level==GzipLevel::Fastest ? "wb1" : "wb";
+		gzFile file=gzdopen(fd,mode);
 		if(file){
-			ok=gzwrite(file,data,static_cast<unsigned>(size))==static_cast<int>(size);
+			ok=!gzip.bufferBytes || gzbuffer(file,gzip.bufferBytes)==0;
+			if(ok) ok=gzwrite(file,data,static_cast<unsigned>(size))==static_cast<int>(size);
 			ok=gzclose(file)==Z_OK && ok;
 		}else close(fd);
 	}else{

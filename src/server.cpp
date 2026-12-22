@@ -387,6 +387,7 @@ int main(int argc, char const *argv[]) {
 		return payloadSize >= minimum && payloadSize <= maximum;
 	};
 
+	int exitCode=0;
 	while (!needToStop) {
 		zmq::message_t request;
 		bool newRequest=false;
@@ -556,10 +557,16 @@ int main(int argc, char const *argv[]) {
 		if(cleanJobs(jobIds) || newRequest){
 			runJobInQueue(jobQueue, jobIds, singleTask, functionMode, maxNumberOfConcurrentJob, allowUnregisteredAlgorithm);
 		}else{
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			// Wake on the next request, but still check for child exits during idle periods.
+			zmq_pollitem_t item={receiver.handle(),0,ZMQ_POLLIN,0};
+			if(zmq_poll(&item,1,10)<0 && zmq_errno()!=EINTR){
+				fprintf(stderr,"Server poll failed: %s\n",zmq_strerror(zmq_errno()));
+				exitCode=1;
+				needToStop=true;
+			}
 		}
 	}
 	fileCleaningThread.join();
 
-	return 0;
+	return exitCode;
  }

@@ -37,7 +37,8 @@
 #include "quantileSamplingModule.hpp"
 
 void printHelp(){
-	printf ("that is the help");
+	printf("Narrow Distribution Selection (NDS)\n");
+	g2s::reporting::printStorageHelp();
 }
 
 int main(int argc, char const *argv[]) {
@@ -77,9 +78,10 @@ int main(int argc, char const *argv[]) {
 		}
 	}
 	arg.erase("-r");
-	if(reportFile!=nullptr){
-		g2s::reporting::markStarted(reportFile, "nds");
-	}
+	if(!reportFile) reportFile=stderr;
+	g2s::reporting::markStarted(reportFile, "nds");
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 	for (int i = 0; i < argc; ++i)
 	{
 		fprintf(reportFile,"%s ",argv[i]);
@@ -734,7 +736,6 @@ int main(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n", time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n", time);
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)time));
-	g2s::reporting::markFinished(reportFile, time);
 
 	// free memory
 
@@ -761,10 +762,12 @@ int main(int argc, char const *argv[]) {
 	memcpy(id._data,importDataIndex,id.dataSize()*sizeof(unsigned int));
 
 
-	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
-	g2s::reporting::writeOutput(reportFile,uniqueID,3,"narrowness",NI,outputNarrownessFilename);
-	g2s::reporting::writeOutput(reportFile,uniqueID,4,"simulation_path",simulationPath,outputPathFilename);
-	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
+	const bool written=outputs.finish(reportFile,uniqueID,time,{
+		{2,"indexmap",id,outputIndexFilename},
+		{3,"narrowness",NI,outputNarrownessFilename},
+		{4,"simulation_path",simulationPath,outputPathFilename},
+		{1,"simulation",DI,outputFilename}
+	});
 
 	free(importDataIndex);
 	importDataIndex=nullptr;
@@ -773,5 +776,5 @@ int main(int argc, char const *argv[]) {
 	fftwf_cleanup_threads();
 #endif
 
-	return 0;
+	return written ? 0 : 1;
 }
