@@ -59,6 +59,7 @@ g2s_server*.log
 
 # Generated local-only DataImage binary data files
 *.bgrid
+*.bgrid.gz
 build/c++-build/*
 !build/c++-build/Makefile
 !build/c++-build/*.sh
@@ -122,6 +123,7 @@ build/algosName.config
 _site
 Gemfile.lock
 build/python-build/g2s/_version.py
+/build/rpkg-build/g2s/DESCRIPTION
 # Auto-fetched by build/Makefile if include/zmq.hpp is missing
 include/zmq.hpp
 include/zmq.hpp.tmp
@@ -156,8 +158,26 @@ change_odc.md
 # Published favicon PNG/ICO assets in docs/assets/icons/ are intentional tracked files.
 /build/fftw-simd/cache/
 /build/fftw-simd/install/
+/test/echo_sampling/out/
+/test/echo_sampling/check_*.log
+/test/echo_sampling/metal/check
+/test/echo_sampling/metal/*.air
+/test/echo_sampling/metal/*.metallib
 /test/qs_kernels/out/
 /test/qs_cuda/out/
+/test/echo_sampling/check_offsets
+/test/echo_sampling/check_offsets.exe
+/test/echo_sampling/check_offsets-san
+/test/echo_sampling/check_offsets-san.exe
+/test/echo_sampling/check_offsets*.dSYM/
+/test/qs_kernels/check_neighbors
+/test/qs_kernels/check_neighbors.exe
+/test/qs_kernels/check_neighbors-san
+/test/cache_io/out/
+
+# Machine-specific timing reports and traces
+/benchmark/out/
+
 # Local query streams and result files for the L1 replay driver
 /test/qs_l1/*.queries
 /test/qs_l1/*.matches

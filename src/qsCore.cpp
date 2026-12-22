@@ -143,8 +143,8 @@ bool runInMemory(const Request& request, Result& result, std::string& error, con
 		return false;
 	}
 
-	g2s::DataImage simulation=g2s::DataImage::createFromFile(std::to_string(jobId));
-	g2s::DataImage index=g2s::DataImage::createFromFile("id_"+std::to_string(jobId));
+	g2s::DataImage simulation=g2s::DataImage::createFromFile("im_1_"+std::to_string(jobId));
+	g2s::DataImage index=g2s::DataImage::createFromFile("im_2_"+std::to_string(jobId));
 	if(simulation.isEmpty() || index.isEmpty()){
 		setActiveObserver(nullptr);
 		for(const std::string& name:storageNames) removeBrowserArtifact(name);
@@ -161,8 +161,6 @@ bool runInMemory(const Request& request, Result& result, std::string& error, con
 	notifyProgress(100.0,"completed");
 	setActiveObserver(nullptr);
 	for(const std::string& name:storageNames) removeBrowserArtifact(name);
-	removeBrowserArtifact(std::to_string(jobId));
-	removeBrowserArtifact("id_"+std::to_string(jobId));
 	removeBrowserArtifact("im_1_"+std::to_string(jobId));
 	removeBrowserArtifact("im_2_"+std::to_string(jobId));
 	(void)std::remove(("/tmp/G2S/logs/"+std::to_string(jobId)+".log").c_str());

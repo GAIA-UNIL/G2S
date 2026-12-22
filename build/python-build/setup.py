@@ -219,6 +219,7 @@ class build_ext(_build_ext):
 ext = Extension(
     "g2s",
     sources=sources,
+    depends=["g2s/_version.py", "include/jobPolling.hpp", "include_interfaces/interfaceTemplate.hpp"],
     language="c++",
     libraries= extra_libs,
 )

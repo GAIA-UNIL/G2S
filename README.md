@@ -17,7 +17,7 @@
 - the first one is a server that manages computations and can be compiled for each hardware to obtain optimal performance.
 - the second part is composed of different interfaces that communicate with the server through ZeroMQ. Interfaces can be added for each software. Similarly, G2S can be extended for any other geostatistical simulation algorithm.
 
-Currently the **G2S** interface is available for *MATLAB* and *Python*. **G2S** is provided with **QS** (QuickSampling), **AS** (Anchor Sampling), native **DS** (Direct Sampling), and **NDS** (Narrow Distribution Selection).
+Currently the **G2S** interface is available for *MATLAB* and *Python*. **G2S** is provided with **QS** (QuickSampling), **AS** (Anchor Sampling), native **DS** (Direct Sampling), **ES** (Echo Sampling), and **NDS** (Narrow Distribution Selection).
 
 ### QuickSampling on NVIDIA GPUs
 
@@ -33,6 +33,17 @@ For continuous CPU simulations, QS can refine its cosine search with direct abso
 
 Native QS supports deterministic CPU-side search-pattern transforms through `-rmi` rotation maps and `-smi` isotropic scale maps. These maps transform simulation-side neighborhood lookups while leaving the training image unchanged and keeping TI/kernel scoring on the original template offsets. The Python 2D transform examples use 500x500 Strebelle simulations with `-j 1.0001`, stronger transform maps, saved baseline comparison figures, and a constant-rotation diagnostic that compares `-rmi +pi/2` against rotated training images.
 Native DS is available as `ds`, `DS`, or `DirectSampling`; the old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Native DS honors `-ii` TI-selection maps in vector and full simulation, including initial nodes that have no informed neighbors yet. DS candidate scans now use an array-free deterministic pseudo-random permutation keyed by the global seed, local per-node seed, path order, and variable instead of a contiguous wrapped TI segment, path sorting and strict-informed parallel neighbor waits are deterministic for same-seed reproducibility, and the common continuous norms `1` and `2` avoid generic `pow` calls in the hot score loop.
+Native **Echo Sampling** (`-a es`, `ES`, or `EchoSampling`) simulates univariate grids with 1 to 16 spatial dimensions, the full rank range of native G2S images. It shares the `simulation.hpp` scheduler with QS and DS. ES, QS and DS share a rank-aware lookup for ordinary vector searches. DS also uses this lookup for non-circular training-image candidates. ES builds a shared nearest-first [neighbour search path](include/echoOffsets.hpp) before simulation. Each worker checks which neighbours are informed at its current cell. Set `-j` for the worker count. Dependency ordering is optional and off by default. See the [3D Python example](example/python/es/EchoSampling.py) and [13D example, ES parameters and tests](DOCUMENTATION.md#native-echo-sampling).
+
+On Linux, `make -C build es-cuda` builds the optional CUDA plugin and worker.
+Pass `'-W_CUDA', 0` or a visible GPU UUID to use it. Both CPU and CUDA support
+hard conditioning, weighted kernels and coherence penalties in 2D and 3D.
+Set `-R-adaptive` to explore extra candidates above a score threshold.
+`-adaptive-batch` can stop that search early. The optional CUDA flag
+`-es-device-rng` generates proposals directly on the GPU and changes the
+seeded realization. All three options are off by default. See the
+[CUDA requirements, options and tests](DOCUMENTATION.md#cuda-echo-sampling).
+
 The repository also includes a dedicated **SNESIM** executable for categorical multigrid simulation.
 Current interface demos live under `example/<language>/<algorithm>/` and use the schema output interface by default. Legacy positional-output demos were moved to `legacy_example/<language>/` and pass `-legacy_output` directly in each interface call. Native DS examples are under `example/python/ds/` and `example/matlab/ds/`; SNESIM examples are under `example/python/snesim/` and `example/matlab/snesim/`.
 Distributed QS interface calls accept native matrix values for JSON-grid parameters such as `-jg`, `-eg`, and `-di_grid_json`; the shared interface layer converts them to JSON before upload and job serialization.
@@ -40,6 +51,22 @@ For reporting-path checks, `example/python/reporting/reporting_probe.py` and `ex
 
 The native G2S server is currently supported on *UNIX*-based systems, *Linux* and *macOS*. Windows 10+ users can run the server through WSL (Windows Subsystem for Linux), while the Python client interface is also published as a native Windows wheel.
 
+
+## Image caching and output names in G2S 1.1.0
+
+G2S uses the bundled, header-only XXH3-128 implementation for image and JSON cache keys when both peers support it. No xxHash installation is required. Rebuild the server, algorithms and language interface to enable the full change. A new interface falls back to SHA-256 with older servers. Existing SHA-256 objects remain readable and may be uploaded once under their new keys.
+
+Each result is written once. Use the names in `result["artifacts"]` or `im_<position>_<job>` for direct file access. The automatic `<job>`, `id_<job>`, `nw_<job>` and `path_<job>` filenames have been retired. Explicit native output names such as `-o` and `-oi` are links to the same stored object. The `-legacy_output` option still returns positional results.
+
+Native workers use gzip level 1 for new `indexmap` files and default gzip for simulation images. Rebuild the worker executables to enable this change. Existing cache entries remain readable.
+
+See [cache format, compatibility and tests](DOCUMENTATION.md#cache-keys-and-output-files).
+
+### Measuring simulation overhead
+
+For QS and ES, **worker time** runs from launching the executable until it exits. Subtract the algorithm time reported by the worker to get its overhead, then divide by worker time for the overhead fraction. This includes setup, input reads, output writes and cleanup. The [standalone QS benchmark](benchmark/qs_benchmark.py) times the executable directly.
+
+**Client time** also includes uploads, queueing, waiting for completion and fetching results. The native clients check for completion on a 50 ms interval. Rebuild the client to pick up the shorter interval. Use fresh output seeds and report whether inputs were cached when comparing runs.
 
 ## Documentation
 
@@ -67,7 +94,7 @@ Because this format uses native in-memory sizes and encodings, compatibility acr
 `make` in `build/Makefile` checks whether `include/zmq.hpp` exists. If missing, it auto-downloads `zmq.hpp` from `cppzmq` using `curl` (preferred), then `wget`, then `python`.
 
 For Python wheels, `zmq.h` must also be available. The packaging Makefile fetches the header from the same pinned libzmq 4.3.5 release used by the Windows build; `setup.py` additionally checks pyzmq and system include paths for source builds outside that helper.
-Release 1.0.1 wheels are built and tested for CPython 3.9 through 3.14, including free-threaded CPython 3.14 (`3.14t`), on Linux, Apple Silicon macOS, and 64-bit Windows. Linux Python 3.9 jobs use Ubuntu 22.04 because newer Ubuntu runner images do not provide that interpreter; the wheels still build inside manylinux 2.28. CPython 3.15 is exercised as a non-blocking preview in the TestPyPI workflow and is not part of the production release matrix until Python 3.15 is final.
+The release workflow targets CPython 3.9 through 3.14, including free-threaded CPython 3.14 (`3.14t`), on Linux, Apple Silicon macOS, and 64-bit Windows. Linux Python 3.9 jobs use Ubuntu 22.04 because newer Ubuntu runner images do not provide that interpreter; the wheels still build inside manylinux 2.28. CPython 3.15 is exercised as a non-blocking preview in the TestPyPI workflow and is not part of the production release matrix until Python 3.15 is final.
 
 Windows wheel builds compile a shared libzmq first, link its MSVC import library explicitly, and bundle the matching DLL inside the `g2s` package. Run `build/python-build/setup_Win_compile_all.bat` before a local Windows wheel build; in GitHub Actions it also exports `G2S_LIBZMQ_ROOT` for PEP 517 build isolation. Shared C++ headers avoid non-standard math macros such as `M_PI`, which MSVC does not expose by default. Windows Python wheels build without zlib linkage, so gzip `.bgrid.gz` helpers are disabled there and plain `.bgrid` payloads remain the supported path.
 

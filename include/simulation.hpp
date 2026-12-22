@@ -25,6 +25,7 @@
 #include "simulationUpdateCallback.hpp"
 #include "jobReporting.hpp"
 #include "qsTransformUtils.hpp"
+#include "simulationPath.hpp"
 #include <atomic>
 #include <thread>
 #include <execution>
@@ -38,13 +39,17 @@ namespace g2s_browser_progress_detail {
 }
 #endif
 
+template<class Path>
 bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &TIs, std::vector<g2s::DataImage> &kernels, SamplingModule &samplingModule,
-	std::vector<std::vector<std::vector<int> > > &pathPositionArray, g2s_path_index_t* solvingPath, g2s_path_index_t numberOfPointToSimulate, g2s::DataImage *ii, g2s::DataImage *kii, float* seedArray, unsigned* importDataIndex, std::vector<unsigned> numberNeighbor, g2s::DataImage *nii, g2s::DataImage *kvi,
+	std::vector<Path> &pathPositionArray, g2s_path_index_t* solvingPath, g2s_path_index_t numberOfPointToSimulate, g2s::DataImage *ii, g2s::DataImage *kii, float* seedArray, unsigned* importDataIndex, std::vector<unsigned> numberNeighbor, g2s::DataImage *nii, g2s::DataImage *kvi,
 	std::vector<std::vector<float> > categoriesValues, unsigned nbThreads=1, bool fullStationary=false, bool circularSim=false, bool forceSimulation=false, bool kernelAutoSelection=false, bool withPathOptim=false, g2s_path_index_t* inputPosteriorPath=nullptr,
 	g2s_simulation_update_callback_t updateCallback=nullptr, void* updateCallbackUserData=nullptr, const qs_transform_utils::TransformContext* transformContext=nullptr,
 	const std::vector<std::vector<int> >* kernelFlatIndexArray=nullptr, unsigned globalSeed=0){
 	std::atomic<bool> noCandidate(false);
 
+
+	for(auto& path:pathPositionArray)
+		g2s::simulation_detail::prepare(path,di._dims.size(),circularSim,transformContext);
 
 	g2s_path_index_t displayRatio=std::max(numberOfPointToSimulate/g2s_path_index_t(100),g2s_path_index_t(1));
 #ifdef G2S_BROWSER_BUILD
@@ -78,14 +83,6 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 	{
 		numberOfVariable+=categoriesValues[i].size()-1;
 	}
-	for (size_t kernelIndex = 0; kernelIndex < pathPositionArray.size(); ++kernelIndex)
-	{
-		for (size_t offsetIndex = 0; offsetIndex < pathPositionArray[kernelIndex].size(); ++offsetIndex)
-		{
-			pathPositionArray[kernelIndex][offsetIndex].resize(di._dims.size(),0);
-		}
-	}
-
 	int* externalMemory4IndexComputation[nbThreads];
 	for (int i = 0; i < nbThreads; ++i)
 	{
@@ -103,7 +100,7 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 		memset(maxDpendencePath,255,sizeof(g2s_path_index_t) * di.dataSize()/di._nbVariable);
 
 		#pragma omp parallel for num_threads(nbThreads) schedule(monotonic:dynamic,1) default(none) firstprivate(maxDpendencePath,kernelAutoSelection,forceSimulation, kvi, nii, kii, displayRatio, circularSim, fullStationary, numberOfVariable,categoriesValues,numberOfPointToSimulate, \
-		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, transformContext) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
+		posteriorPath, solvingPath, seedArray, numberNeighbor, importDataIndex, logFile, ii, externalMemory4IndexComputation, useExternalPosteriorPath, transformContext) shared( pathPositionArray, di, samplingModule, TIs, kernels, transformCaches)
 		for (g2s_path_index_t indexPath = 0; indexPath < numberOfPointToSimulate; ++indexPath){
 			g2s_path_index_t maxDependency=0;
 			unsigned moduleID=0;
@@ -115,6 +112,8 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 			unsigned currentCell=solvingPath[indexPath];
 			float localSeed=seedArray[indexPath];
+			// The prepass and traversal must use the same rank for external paths.
+			const g2s_path_index_t currentPathOrder=useExternalPosteriorPath ? posteriorPath[currentCell] : indexPath;
 
 			bool withDataInCenter=false;
 			bool withOnlyData=true;
@@ -139,7 +138,7 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 			int kernelImageIndex=-1;
 
-			std::vector<std::vector<int> > *pathPosition=&pathPositionArray[0];
+			auto *pathPosition=&pathPositionArray[0];
 			if(kii){
 				kernelImageIndex=int(kii->_data[currentCell*kii->_nbVariable+0]);
 				pathPosition=&pathPositionArray[kernelImageIndex];
@@ -175,19 +174,17 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 				for (int kernelIndex = 0; kernelIndex < pathPositionArray.size(); ++kernelIndex)
 				{
-					const qs_transform_utils::EffectivePath candidatePathView=qs_transform_utils::effectivePath(transformContext,transformCaches[moduleID],pathPositionArray[kernelIndex],kernelIndex,currentCell,indexPath,0);
-					const std::vector<std::vector<int> >* candidatePath=candidatePathView.simulationPath;
+					auto candidatePath=g2s::simulation_detail::view(di,transformContext,transformCaches[moduleID],pathPositionArray[kernelIndex],kernelIndex,currentCell,currentPathOrder);
 					unsigned numberOfNeigboursforThisKernel=0;
 					unsigned positionSearch=0;
 					bool localNeedMoreNeighbours=needMoreNeighbours;
 					std::vector<unsigned> numberOfNeighborsProVariableLocal(numberOfNeighborsProVariable);
-					while(( numberNeighbor.size()>1 || localNeedMoreNeighbours ) && ( positionSearch<candidatePath->size() )){
+					while(( numberNeighbor.size()>1 || localNeedMoreNeighbours ) && ( candidatePath.next(positionSearch) )){
 						unsigned dataIndex;
-						const std::vector<int> *vectorInDi=&(*candidatePath)[positionSearch];
-						if(di.indexWithDelta(dataIndex, currentCell, *vectorInDi,localExternalMemory4IndexComputation) || circularSim)
+						if(candidatePath.lookup(di,dataIndex,positionSearch,localExternalMemory4IndexComputation) || circularSim)
 						{
 							//add for
-							if(posteriorPath[dataIndex]<=indexPath){
+							if(posteriorPath[dataIndex]<=currentPathOrder){
 								numberOfNeigboursforThisKernel+=1;
 								unsigned cpt=0;
 								for (unsigned int i = 0; i < di._nbVariable; ++i)
@@ -239,16 +236,14 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 			{
 				const int effectiveKernelIndex=(kernelImageIndex>-1 ? kernelImageIndex : 0);
-					const qs_transform_utils::EffectivePath effectivePathView=qs_transform_utils::effectivePath(transformContext,transformCaches[moduleID],*pathPosition,effectiveKernelIndex,currentCell,indexPath,0);
-					const std::vector<std::vector<int> >* effectivePath=effectivePathView.simulationPath;
+				auto effectivePath=g2s::simulation_detail::view(di,transformContext,transformCaches[moduleID],*pathPosition,effectiveKernelIndex,currentCell,currentPathOrder);
 				unsigned positionSearch=0;
-				while(( numberNeighbor.size()>1 || needMoreNeighbours ) && ( positionSearch<effectivePath->size() )){
+				while(( numberNeighbor.size()>1 || needMoreNeighbours ) && ( effectivePath.next(positionSearch) )){
 					unsigned dataIndex;
-					const std::vector<int> *vectorInDi=&(*effectivePath)[positionSearch];
-					if(di.indexWithDelta(dataIndex, currentCell, *vectorInDi,localExternalMemory4IndexComputation) || circularSim)
+					if(effectivePath.lookup(di,dataIndex,positionSearch,localExternalMemory4IndexComputation) || circularSim)
 					{
 						//add for
-						if(posteriorPath[dataIndex]<indexPath){
+						if(posteriorPath[dataIndex]<currentPathOrder){
 							//fprintf(stderr, "%d, %d\n", maxDependency,posteriorPath[dataIndex]);
 							maxDependency=std::max(maxDependency,posteriorPath[dataIndex]);
 
@@ -344,7 +339,7 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 		int kernelImageIndex=-1;
 
-		std::vector<std::vector<int> > *pathPosition=&pathPositionArray[0];
+		auto *pathPosition=&pathPositionArray[0];
 		if(kii){
 			kernelImageIndex=int(kii->_data[currentCell*kii->_nbVariable+0]);
 			pathPosition=&pathPositionArray[kernelImageIndex];
@@ -382,16 +377,14 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 			for (int kernelIndex = 0; kernelIndex < pathPositionArray.size(); ++kernelIndex)
 			{
-					const qs_transform_utils::EffectivePath candidatePathView=qs_transform_utils::effectivePath(transformContext,transformCaches[moduleID],pathPositionArray[kernelIndex],kernelIndex,currentCell,currentPathOrder,0);
-					const std::vector<std::vector<int> >* candidatePath=candidatePathView.simulationPath;
+				auto candidatePath=g2s::simulation_detail::view(di,transformContext,transformCaches[moduleID],pathPositionArray[kernelIndex],kernelIndex,currentCell,currentPathOrder);
 				unsigned numberOfNeigboursforThisKernel=0;
 				unsigned positionSearch=0;
 				bool localNeedMoreNeighbours=needMoreNeighbours;
 				std::vector<unsigned> numberOfNeighborsProVariableLocal(numberOfNeighborsProVariable);
-				while(( numberNeighbor.size()>1 || localNeedMoreNeighbours ) && ( positionSearch<candidatePath->size() )){
+				while(( numberNeighbor.size()>1 || localNeedMoreNeighbours ) && ( candidatePath.next(positionSearch) )){
 					unsigned dataIndex;
-					const std::vector<int> *vectorInDi=&(*candidatePath)[positionSearch];
-					if(di.indexWithDelta(dataIndex, currentCell, *vectorInDi,localExternalMemory4IndexComputation) || circularSim)
+					if(candidatePath.lookup(di,dataIndex,positionSearch,localExternalMemory4IndexComputation) || circularSim)
 					{
 						//add for
 						if(posteriorPath[dataIndex]<=currentPathOrder){
@@ -446,14 +439,11 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 
 		{
 			const int effectiveKernelIndex=(kernelImageIndex>-1 ? kernelImageIndex : 0);
-				const qs_transform_utils::EffectivePath effectivePathView=qs_transform_utils::effectivePath(transformContext,transformCaches[moduleID],*pathPosition,effectiveKernelIndex,currentCell,currentPathOrder,0);
-				const std::vector<std::vector<int> >* effectivePath=effectivePathView.simulationPath;
-				const std::vector<std::vector<int> >* matchingPath=rawNeighborValues ? effectivePathView.simulationPath : effectivePathView.matchingPath;
+			auto effectivePath=g2s::simulation_detail::view(di,transformContext,transformCaches[moduleID],*pathPosition,effectiveKernelIndex,currentCell,currentPathOrder);
 			unsigned positionSearch=0;
-			while(( numberNeighbor.size()>1 || needMoreNeighbours ) && ( positionSearch<effectivePath->size() )){
+			while(( numberNeighbor.size()>1 || needMoreNeighbours ) && ( effectivePath.next(positionSearch) )){
 				unsigned dataIndex;
-				const std::vector<int> *vectorInDi=&(*effectivePath)[positionSearch];
-					if(di.indexWithDelta(dataIndex, currentCell, *vectorInDi,localExternalMemory4IndexComputation) || circularSim)
+					if(effectivePath.lookup(di,dataIndex,positionSearch,localExternalMemory4IndexComputation) || circularSim)
 					{
 						//add for
 						const bool dataIsInformed=strictInformedNeighbors ? (posteriorPath[dataIndex]<currentPathOrder) : (posteriorPath[dataIndex]<=currentPathOrder);
@@ -498,9 +488,9 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 						}
 							if(cpt>0 || !strictInformedNeighbors){
 								neighborValueArrayVector.push_back(data);
-								neighborArrayVector.push_back((*matchingPath)[positionSearch]);
+								neighborArrayVector.push_back(effectivePath.lag(positionSearch,rawNeighborValues));
 								if(!rawNeighborValues){
-									simulationNeighborArrayVector.push_back((*effectivePath)[positionSearch]);
+									simulationNeighborArrayVector.push_back(effectivePath.lag(positionSearch,true));
 								}
 							}
 							if(cpt==0 && !strictInformedNeighbors) break;
@@ -560,7 +550,7 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 		samplingModule.setSampleContext(sampleContext);
 		const int requestedTiId=(ii ? samplingModule.resolveTiId(ii->_data[currentCell], static_cast<unsigned>(TIs.size())) : imageIndex);
 
-			if(rawNeighborValues && (!neighborArrayVector.empty() || requestedTiId>=0)){
+			if(rawNeighborValues && (!neighborArrayVector.empty() || requestedTiId>=0 || samplingModule.sampleEmptyNeighborhood())){
 				SamplingModule::matchLocation verbatimRecord;
 				verbatimRecord.TI=TIs.size();
 				importIndex=samplingModule.sample(neighborArrayVector,neighborValueArrayVector,localSeed,verbatimRecord,moduleID,fullStationary,0, localk, requestedTiId,(kernelImageIndex>-1 ? &(kernels[kernelImageIndex]):nullptr));
@@ -1093,8 +1083,8 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 
 	SamplingModule::matchLocation* candidates=(SamplingModule::matchLocation*) malloc( sizeof(SamplingModule::matchLocation) * ni.dataSize()/ni._nbVariable);
 	float* narrownessArray=(float*) malloc( sizeof(float) * ni.dataSize()/ni._nbVariable);
-	std::fill(narrownessArray,narrownessArray+ni.dataSize()/ni._nbVariable-1,std::nanf("0"));
-	std::fill(solvingPath,solvingPath+di.dataSize()/di._nbVariable-1,UINT_MAX);
+	std::fill(narrownessArray,narrownessArray+ni.dataSize()/ni._nbVariable,std::nanf("0"));
+	std::fill(solvingPath,solvingPath+di.dataSize()/di._nbVariable,UINT_MAX);
 
 	std::vector<unsigned> placeToUpdate;
 	placeToUpdate.reserve(di.dataSize()/di._nbVariable);
@@ -1109,13 +1099,15 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 		if(!hasNaN){
 			solvingPath[i]=0;
 			ni._data[i]=0.f;
-			narrownessArray[i]=0.f;
+			// Conditioned cells have no candidate and must never win the minimum.
+			narrownessArray[i]=INFINITY;
 		}else{
 			placeToUpdate.push_back(i);
 		}
 	}
 	unsigned sizeSimulation=placeToUpdate.size();
 	unsigned fullSize=sizeSimulation;
+	const unsigned displayRatio=std::max(1u,fullSize/100);
 	//unsigned indicationSize=100*nbThreads;
 
 
@@ -1130,7 +1122,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 
 		//unsigned bunchSize=ceil(std::min(indicationSize,unsigned(placeToUpdate.size()))/float(nbThreads));
 		//update all needed place to //
-		#pragma omp parallel for schedule(monotonic:dynamic) num_threads(nbThreads) default(none) firstprivate(logFile, placeToUpdate, seedArray, pathPosition, candidates, fullSize, narrownessArray) shared(di, samplingModule, externalMemory4IndexComputation)
+		#pragma omp parallel for schedule(monotonic:dynamic) num_threads(nbThreads) default(none) firstprivate(logFile, placeToUpdate, seedArray, pathPosition, candidates, fullSize, displayRatio, narrownessArray) shared(di, samplingModule, externalMemory4IndexComputation)
 		for (size_t i = 0; i < placeToUpdate.size(); ++i)
 		{
 			unsigned moduleID=0;
@@ -1169,7 +1161,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 			currentNarrowness=samplingModule.narrowness(neighborArrayVector,neighborValueArrayVector,localSeed,moduleID);
 			narrownessArray[currentCell]=currentNarrowness.narrowness;
 			candidates[currentCell]=currentNarrowness.candidate;
-			if((i+1)%(fullSize/100)==0)fprintf(logFile, "progress init: %.2f%%\n",float(i)/fullSize*100);
+			if((i+1)%displayRatio==0)fprintf(logFile, "progress init: %.2f%%\n",float(i)/fullSize*100);
 
 		}
 		placeToUpdate.clear();
@@ -1214,7 +1206,7 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 		std::sort(placeToUpdate.begin(), placeToUpdate.end());
 		auto last = std::unique(placeToUpdate.begin(), placeToUpdate.end());
 		placeToUpdate.erase(last, placeToUpdate.end()); 
-		if((sizeSimulation)%(fullSize/100)==0)g2s::reporting::setProgress(logFile,
+		if((sizeSimulation)%displayRatio==0)g2s::reporting::setProgress(logFile,
 			float(fullSize-sizeSimulation)/fullSize*100.f,
 			"simulation_narrow_path",
 			"updated "+std::to_string((unsigned long long)(fullSize-sizeSimulation))+" of "+std::to_string((unsigned long long)fullSize),

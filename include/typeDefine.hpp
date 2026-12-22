@@ -18,6 +18,11 @@
 #ifndef TYPE_DEFINE_HPP
 #define TYPE_DEFINE_HPP
 
+namespace g2s {
+enum class GzipLevel { Default, Fastest };
+}
+
+
 #include <cmath>
 
 // How one neighbor value v (with its kernel weight w) is turned into one channel that is

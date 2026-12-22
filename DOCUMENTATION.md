@@ -120,6 +120,189 @@ Both publication workflows run `python build/python-build/tests/test_concurrency
 
 Wheel preprocessing downloads `zmq.h` from libzmq 4.3.5 because pyzmq's installed include directories are not guaranteed to contain the C header. The Windows libzmq configuration supplies CMake's 3.5 compatibility policy floor for CMake 4 runners. Shared headers use portable constants instead of the non-standard `M_PI` macro, which is unavailable in a default MSVC compilation. Package version loading uses `module_from_spec()` plus `exec_module()`, which remains available on Python 3.15.
 
+## Native Echo Sampling
+
+The server names `es`, `ES` and `EchoSampling` select the native `es` executable. Build the server, algorithm and registry from the repository root with `make -C build g2s_server es algoNames`. Restart the server from the updated build. A Python call with an existing G2S client looks like this.
+
+```python
+import numpy as np
+from g2s import g2s
+
+z, y, x = np.indices((12, 24, 32))
+ti = (np.sin(x / 4 + z / 3) + np.cos(y / 3 - z / 4) > 0).astype(np.float32)
+di = np.full((8, 16, 20), np.nan, np.float32)
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
+             "-n", 16, "-M", 8, "-R", 8, "-k", 1.5, "-s", 731, "-j", 4)
+simulation, indices = result["simulation"], result["indexmap"]
+```
+
+Use one fully informed, finite training image (TI) and one destination image (DI) of the same rank. Each image has one continuous (`-dt [0]`) or categorical (`-dt [1]`) variable. The native image reader supports 1 to 16 spatial axes. The last NumPy axis varies fastest, as in `(y, x)` or `(z, y, x)`. TI and DI sizes may differ along any axis. Finite DI values stay fixed and NaNs request simulation. A simulated cell's `indexmap` entry indexes `ti.ravel()` from zero. Hard and masked cells carry the unsigned sentinel `4294967295`.
+
+This 13D example has two positions along every axis, giving 8,192 cells. The rank comes from the input arrays.
+
+```python
+shape = (2,) * 13
+ti = np.random.default_rng(42).random(shape, dtype=np.float32)
+di = np.full(shape, np.nan, np.float32)
+di.flat[0], di.flat[-1] = ti.flat[0], ti.flat[-1]
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [0],
+             "-n", 8, "-M", 6, "-R", 2, "-alpha", 1, "-penalty", 0.1,
+             "-s", 731, "-j", 4, "-silent")
+assert result["simulation"].shape == result["indexmap"].shape == shape
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-n` | 32 | Maximum number of informed neighbors, nearest first |
+| `-M` | 8 | Number of ranked TI locations retained per cell |
+| `-R` | 8 | Extra random TI proposals per nonempty propagated set |
+| `-R-adaptive` | 0 | Up to 32 additional random draws when the best ordinary candidate scores above the threshold |
+| `-adaptive-batch` | off | Recheck after each batch of 1 to `-R-adaptive` draws, accounting for observations outside the TI support |
+| `-es-device-rng` | off | CUDA only. Generate ordinary proposals and tie salts on the GPU, changing the seeded realization |
+| `-adaptive-threshold` | 0 | Finite nonnegative score threshold. Requires a positive `-R-adaptive` |
+| `-k` | 1.5 | Select zero-based rank `floor(U * k)` for uniform U in [0, 1), capped at the last available rank |
+| `-s`, `-j` | clock seed, 1 worker | Fixed seed for repeatability and G2S worker count. Fractional job values scale the available OpenMP threads |
+| `-sp`, `-wPO` | shuffled, off | Optional DI-sized priorities in ascending order, with negative infinity masking unknown cells. The flag enables common dependency ordering |
+| `-rmax` or `-ki` | larger of 4 and a quarter of the shortest TI axis, rounded down | Search radius or an odd-sized, same-rank kernel with positive finite weights on active lags |
+| `-alpha` | 0 | Multiply weights by `exp(-alpha * distance / farthest_distance)` before normalizing |
+| `-penalty` | 0 | Weight of the fraction of neighbors reusing a coherent TI position. Accepts one weight or 64 log-spaced informed-fraction weights |
+| `-R-early`, `-early-frac` | same as `-R`, 0 | Override the random proposal count for the initial fraction of the path |
+| `-R-val`, `-val-tol` | 0, 0 | Propose additional shifted locations matching a neighbor's value within the tolerance, using nearby sorted values if the interval is empty |
+| `-kcoh` | absent | Optional alternative source indices in a float32 array shaped `ti.shape + (K,)`. Use -1 for absent entries. The TI may have at most 2²⁴ cells when using this table |
+
+`src/es.cpp` prepares the path, seeds and offsets. `simulation()` in `include/simulation.hpp` schedules workers, collects earlier informed neighbors, waits for dependencies and writes both outputs. `EchoSamplingModule` in `include/echoSampling.hpp` maintains a list for each cell. It initializes hard-data lists once and requests the empty-neighborhood callback to seed lists even at the first unconditional draw. An earlier cell's list is complete when the driver publishes its value.
+
+ES uses one signed coordinate per spatial axis. The radius is measured in grid cells using Euclidean distance. Each destination cell supplies its origin once to the non-circular `DataImage::indexWithDelta` lookup, which computes flat displacements from the DI dimensions. Candidate shifts and scores use the TI dimensions. At a boundary a rejected lag leaves the output index unchanged.
+
+The simulation path decides which DI cell to fill next. The **neighbour search path** decides which relative positions to probe around that cell. Before calling `simulation()`, [es.cpp](src/es.cpp) calls [buildOffsets()](include/echoOffsets.hpp) once. This setup is part of the G2S computation timer. Hard-data initialization and all workers share the resulting read-only coordinates.
+
+The builder visits nonzero integer offsets in increasing squared distance, breaking ties in native grid order with the first axis varying fastest. It writes one row of coordinates per offset into the same [CompactPath](include/simulationPath.hpp) used by ordinary QS and DS vector searches. At each cell the scheduler skips out-of-bounds offsets and checks which neighbours are informed. It stops at the requested neighbour count or the end of the search.
+
+An explicit kernel replaces the radius. The search stays inside the kernel bounds, skips the centre and accepts only positive finite weights. ES reads the weights directly from the kernel. ES keeps the list size proportional to the DI size. For rank `D` and `N` DI cells, it stores up to `max(2 * D, floor(N / D))` offsets, allowing at least the unit steps along each axis. If more offsets exist, the shared list ends at a complete squared distance. Workers that exhaust the list continue from the first omitted distance with a grid-clipped iterator. This limits storage without limiting the search radius or changing the order.
+
+QS and DS keep their own kernel priorities. In ordinary vector simulations they pack each ordered search path once, preserving equal-priority ties, the centre and the association with DS kernel weights. Circular destination grids (`-csim`), transformed searches, full simulation and augmented dimensions retain the original destination-grid traversal. DS packs the accepted neighbourhood once per sampled site and decodes each candidate centre with the corresponding TI dimensions. Circular training images (`-cti`) keep their original wrapping lookup. Run `make -C test/qs_kernels test` to check order, boundaries and dispatch.
+
+Run `make -C test/echo_sampling check` to compare the two lookups on small grids, including thin dimensions, invalid neighbours and interior cells. The test compares shared and on-demand searches against independent enumeration at ranks 1 through 16. It checks ties at the end of the shared list, empty kernels, asymmetric weights and the full 2D and 3D benchmark path sizes. This test runs without a server.
+
+For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. CPU candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
+
+The optional adaptive search uses the best score after the ordinary proposals.
+For uniform weights and zero penalty this is the mismatch fraction for categories
+or the mean squared error for continuous values. On both backends, any configured weighting
+and coherence penalty contribute to the score. For example, `-R-adaptive 16
+-adaptive-threshold 0.25` adds 16 draws if **more than** a quarter of equally
+weighted categorical neighbors disagree. Duplicate centers occupy only one
+rank. Empty events, hard-data initialization and exhaustive fallback skip
+the extra search. The report fields `adaptive_events`, `adaptive_draws` and `adaptive_improved`
+count triggered cells, extra draws attempted and cells whose best score
+strictly decreased. A better best score does not guarantee a better selected
+score when `-k` allows selection of another rank.
+
+Adding `-adaptive-batch 4` to that example sets a budget of 16 draws in
+batches of four. Before the first batch and after each batch, ES stops
+if the best score minus a lower bound is at or below the threshold.
+The lower bound sums unavoidable errors in neighbor order. A fixed category
+absent from the TI contributes its normalized weight. A continuous value
+outside the TI range contributes the weighted squared distance to the
+nearest endpoint. Coherence penalties contribute only to the score.
+For categorical grids with absent observations, this requires a bit per
+DI cell. The last batch can be shorter. Omitting `-adaptive-batch` keeps
+the original fixed budget and absolute threshold.
+
+For a fixed build and seed, the usual proposal streams are per cell. Additional
+draws use Philox keyed by seed with counters for the cell, proposal, coordinate
+and rejection attempt. They leave the default random streams intact. Both
+backends resolve equal scores by a seeded permutation of the source index and
+then by index. They accumulate continuous distances in neighbor order with
+floating-point contraction disabled. Repeatability checks target a fixed
+machine and build. C++ distributions can vary between standard libraries.
+
+With a running local server that also has `qs` and `ds`, run `python3 test/echo_sampling/check_es.py -v` and `python3 example/python/es/EchoSampling.py`. Set `G2S_TEST_PORT` to use a custom port. The checks cover 13D propagation along the last G2S axis, agreement between a 13D radius and a matching kernel, fully active 16D grids, vertical propagation, restricted candidate sets, masks, source maps, conditioning, both variable types, worker-count reproducibility, optimized paths and shared-driver regression checks.
+
+### CUDA Echo Sampling
+
+On Linux with NVCC, C++17, OpenMP and a GPU of compute capability 8.0
+or newer, run `make -C build es-cuda`. The default CUDA architecture is
+`sm_80`. Set `ES_CUDA_ARCH=sm_120` for a native Blackwell build on TW.
+Keep `g2s_es_cuda.so` beside `es`. The worker loads it only for CUDA requests.
+The C++ install target copies it when present. Rebuild and install both
+files together. The ES interface uses `g2s_echo_cuda_v4` and
+rejects older plugins.
+
+```python
+# ti is a finite 3D float32 array in (z, y, x) order. Use [0] for continuous data.
+di = np.full((64, 96, 128), np.nan, np.float32)
+di[5, 6, 7] = ti[0, 0, 0]  # Omit this assignment for an unconditional run.
+result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
+             "-s", 731, "-j", 8, "-W_CUDA", 0)
+```
+
+Select one visible device by ordinal or full GPU UUID with `-W_CUDA`.
+The default is 128 CUDA threads per cell. Use `-es-cuda 32` or
+`-es-cuda 128` to choose a block size. Either option enables CUDA, with
+visible device zero selected when no device is specified. Omit both
+options for the CPU backend. Invalid devices, unsupported configurations
+and a missing plugin produce errors.
+
+CUDA supports conditional and unconditional 2D images and 3D volumes with
+a random path, `-n` up to 32, `-M 8`, `-R 8` and optional adaptive proposals.
+Both backends support `-ki`, `-alpha` and scalar or 64-bin `-penalty`.
+Kernel weights use the same normalized neighbor order as CPU. A hard
+center has unit weight before normalization. CPU and CUDA implementations
+of the exponential can differ slightly at near ties. Custom paths, value
+proposals and alternative source tables require CPU. Both backends stop
+at the first infeasible lag when the TI is too small for the entire event.
+
+The GPU keeps finite destination values unchanged. A hard cell used by a
+simulation starts with its center and up to `n - 1` other fixed neighbors.
+The block searches the feasible TI box for its initial list. In this
+search and the exhaustive fallback, a lane can stop evaluating a center
+as soon as the partial score and tie key cannot beat its eighth candidate.
+All remaining terms are nonnegative. Fixed cells read only fixed values
+and consume no path draws.
+A fully conditioned destination requires no GPU launch.
+
+TI and DI sizes are limited to 2³¹ − 1 and 134,217,727 cells respectively.
+The GPU groups cells by their dependencies in the original shuffled path,
+with or without `-wPO`. Each group finishes before the next starts. The host
+uses `-j` workers for ordinary proposal draws by default. With
+`-es-device-rng` CUDA generates those draws in the sampling block using
+Philox stream 1. Adaptive draws remain on stream 0. The host still supplies
+the path and rank selection draws. GPU generation skips event downloads,
+proposal uploads and the grid-sized draw buffer. Expect the same seed to
+produce different outputs between modes. Keep the RNG mode fixed for replay.
+
+The GPU reconstructs ordered neighbors from ranks and lags. Reverse
+edges in the first 256 lag positions store a one-byte lag index. More
+distant edges use a four-byte child index with separate row offsets.
+When the extra offsets would outweigh the savings, all edges use direct
+indices. `reverse_graph_bytes` includes the edge arrays and any extra row
+offsets. Add `base_row_bytes` for the whole reverse graph. The selected
+format is logged as `lag8`, `lag8+u32` or `u32`.
+
+A cell needs a candidate slot only if a later
+cell uses its list. That slot is reusable after the last reader's level.
+The report gives `list_slots`, `list_bytes` (32 bytes per slot) and
+`slot_map_bytes` (four bytes per DI cell). A long-lived list can span many
+levels. Graph construction and sampling also use full-grid buffers, so
+these counters alone do not measure total GPU memory.
+
+With the plugin installed, run the following against a running server.
+The checks cover conditioning, thin grids, alternative block sizes, adaptive
+thresholds and replay of both output arrays. Set `G2S_TEST_CUDA_DEVICE` to a
+GPU UUID to exercise UUID selection. The checks also use visible device zero.
+Set `CUDA_VISIBLE_DEVICES` on the server to restrict its visible devices.
+
+```bash
+for test in cuda conditioning adaptive determinism edges pruning batches weights device_rng; do
+    python3 "test/echo_sampling/check_${test}.py" -v || exit 1
+done
+```
+
+A separate [Metal compiler check](test/echo_sampling/metal/README.md)
+builds a categorical scorer and top-eight reduction without simulating a
+grid. ES execution currently supports CPU and CUDA.
+
 ## Native Direct Sampling
 
 Native `ds` is implemented by `src/ds.cpp` and `include/directSampling.hpp`. It intentionally reuses the generic `simulation()` / `simulationFull()` orchestration and only opts into additional `SamplingModule` hooks for raw neighbor values, strict informed-neighbor filtering, safe TI-id resolution, per-node sample context, and kernel flat-index mapping. Legacy `ds-l` remains implemented by `src/ds-l.cpp` and should not be changed when working on native DS behavior.
@@ -137,6 +320,39 @@ Continuous DS mismatch keeps the generic `pow` path for custom `-cn` / `-cnorm` 
 The Python and MATLAB native DS examples are intentionally fully unconditional: their destination images are all `NaN`, use the same spatial and variable shape as the loaded training image, and pass `-j 1.00001` to exercise path-level parallel execution. Do not add sparse demonstration conditioning points to those examples unless the example is explicitly renamed and documented as conditional.
 
 The transform helper in `include/qsTransformUtils.hpp` is shared by QS and native DS. Rotation and scale tolerance maps are inert unless provided by a caller; existing QS deterministic transform behavior should remain unchanged.
+
+## Cache keys and output files
+
+The shared Python, MATLAB and R clients use the existing server availability check to select a cache key algorithm for the current connection. An internal `SERVER_STATUS` probe with protocol version 2 asks for capabilities. A server with XXH3 support sets bit 16 in its positive reply. Older G2S servers return the ordinary status, which selects SHA-256. The public `-serverStatus` query still uses version 1. No extra round trip is needed.
+
+Both key formats fit the 64-byte identifier field.
+
+| Algorithm | Wire representation |
+| --- | --- |
+| XXH3-128 | `xxh3_` followed by 32 lowercase hex characters in canonical digest order, then 27 zero bytes |
+| SHA-256 | 64 lowercase hex characters |
+
+The hash covers the serialized image including its header, or the exact JSON bytes, before compression. The server validates image structure and recomputes the full key, including padding, before storing an upload. XXH3-128 is a non-cryptographic fingerprint for deduplication in a trusted cache. It provides no authentication or protection against deliberately constructed collisions. The vendored [xxHash 0.8.4 header](include/third_party/xxhash/xxhash.h) includes its BSD-2-Clause license. PicoSHA2 handles SHA-256 compatibility.
+
+The two key formats have separate cache entries. Existing files are left in place until normal expiry. Reusing an identical payload under the same key and encoding refreshes its access time without rewriting it. New payloads are written to temporary files in the cache directory and published only after closing successfully. Concurrent writers can share the winner's file.
+
+Native workers use gzip level 1 for new `indexmap` outputs. The shared writer selects the level by the output's semantic name. Simulation images, uploads and other compressed outputs keep the default level. The gzip level is independent of the cache key, so existing objects keep their original compression until they expire.
+
+The 2019 transition to numbered outputs left calls that wrote the same image twice. Native results now use `im_1_<job>`, `im_2_<job>` and successive numbers, with the semantic names recorded in job metadata. For QS and ES, the first two are `simulation` and `indexmap`. NDS also returns `narrowness` and `simulation_path`. Explicit native aliases link directly to the stored file. Scripts using the old automatic names must switch to the numbered names. The browser QS adapter reads and removes those same numbered outputs from its private in-memory filesystem.
+
+Run the following checks from the repository root. The hash benchmark uses a 64,000,000-byte buffer, one warm-up and nine timed iterations per algorithm. The integration checks need a rebuilt Python interface and a running local test server with its data directory accessible to the test process. They create small test jobs and cache entries. Set `G2S_TEST_PORT` when the test server uses a port other than 8128.
+
+```sh
+make -C test/cache_io benchmark
+make -C test/cache_io test
+python3 build/python-build/tests/test_concurrency.py
+```
+
+### Worker time and completion checks
+
+Measure the full worker runtime from launching `qs` or `es` to process exit. Subtract the worker's reported computation time (`result["time"]`, in seconds) to obtain the time spent outside its algorithm timer. Divide that difference by the full worker runtime to obtain the worker overhead fraction. The worker reads input files, sets up the simulation, writes results and cleans up within this interval. A calculation based on the elapsed Python call also includes client and server communication and queueing.
+
+Native clients check completion immediately and target 50 ms between checks, counting the time taken by the previous request. This is a client-side interval. Scheduling and network latency can delay a check. Progress and log requests remain about 600 ms apart during a run. The shared clients also collect the final update when a job finishes. The one-shot `-statusOnly` operation does not wait for completion.
 
 ## Server protocol schema and validation
 

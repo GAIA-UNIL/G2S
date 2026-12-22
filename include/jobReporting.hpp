@@ -325,6 +325,20 @@ inline void logOutput(FILE* reportFile, const std::string& label, const std::str
 		variableTypesSummary(image).c_str());
 }
 
+inline std::string outputName(jobIdType job, unsigned index){
+	return "im_"+std::to_string(index)+"_"+std::to_string(job);
+}
+
+// One serialization per result. Only explicit CLI names get an extra link.
+inline void writeOutput(FILE* report, jobIdType job, unsigned index, const std::string& semanticName,
+                        DataImage& image, const std::string& alias=""){
+	const auto name=outputName(job,index);
+	const auto level=semanticName=="indexmap" ? GzipLevel::Fastest : GzipLevel::Default;
+	image.write(name,true,alias,level);
+	recordOutputDescriptor(report,index,semanticName,name);
+	logOutput(report,semanticName,name,image);
+}
+
 inline void recordWarning(FILE* reportFile, const std::string& message){
 	std::lock_guard<std::mutex> lock(registryMutex());
 	auto it=registry().find(reportFile);

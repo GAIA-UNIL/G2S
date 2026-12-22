@@ -243,20 +243,9 @@ int main(int argc, char const *argv[]) {
 
 
 	// LOOK FOR OUTPUT
-	if (arg.count("-o") ==1)
-	{
-		outputFilename=arg.find("-o")->second;
-		run=false;
-	}else{
-		outputFilename=std::to_string(uniqueID);
-		outputIndexFilename=std::string("id_")+std::to_string(uniqueID);
-	}
+	if(arg.count("-o")==1) outputFilename=arg.find("-o")->second;
 	arg.erase("-o");
-
-	if (arg.count("-oi") ==1)
-	{
-		outputIndexFilename=arg.find("-oi")->second;
-	}
+	if(arg.count("-oi")==1) outputIndexFilename=arg.find("-oi")->second;
 	arg.erase("-oi");
 
 
@@ -867,18 +856,8 @@ int main(int argc, char const *argv[]) {
 	id.setEncoding(g2s::DataImage::UInteger);
 	memcpy(id._data,importDataIndex,id.dataSize()*sizeof(unsigned int));
 
-	// to remove later
-	id.write(outputIndexFilename);
-	DI.write(outputFilename);
-	//end to remove
-
-	// new filename 
-	id.write(std::string("im_2_")+std::to_string(uniqueID));
-	DI.write(std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-	g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), id);
-	g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), DI);
+	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
+	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
 
 	free(simulationPathIndex);
 	simulationPathIndex=nullptr;

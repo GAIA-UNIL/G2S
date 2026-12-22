@@ -52,6 +52,7 @@ typedef unsigned jobIdType;
 #include "CPUThreadAcceleratorDevice.hpp"
 
 #include "simulation.hpp"
+#include "compactNeighbors.hpp"
 #include "simulationAugmentedDim.hpp"
 #include "quantileSamplingModule.hpp"
 #include "jobReporting.hpp"
@@ -668,20 +669,9 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 
 
 	// LOOK FOR OUTPUT
-	if (arg.count("-o") ==1)
-	{
-		outputFilename=arg.find("-o")->second;
-		run=false;
-	}else{
-		outputFilename=std::to_string(uniqueID);
-		outputIndexFilename=std::string("id_")+std::to_string(uniqueID);
-	}
+	if(arg.count("-o")==1) outputFilename=arg.find("-o")->second;
 	arg.erase("-o");
-
-	if (arg.count("-oi") ==1)
-	{
-		outputIndexFilename=arg.find("-oi")->second;
-	}
+	if(arg.count("-oi")==1) outputIndexFilename=arg.find("-oi")->second;
 	arg.erase("-oi");
 
 	
@@ -1426,8 +1416,8 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	g2s::reporting::logParameter(reportFile, "scale_map", g2s::reporting::boolString(useScaleMap));
 	g2s::reporting::logParameter(reportFile, "deterministic_transforms", g2s::reporting::boolString(useTransformMap));
 	g2s::reporting::logParameter(reportFile, "halo_dims", g2s::reporting::joinUnsignedVector(spatialPadding, ","));
-	g2s::reporting::logParameter(reportFile, "output_image", outputFilename);
-	g2s::reporting::logParameter(reportFile, "output_index", outputIndexFilename);
+	g2s::reporting::logParameter(reportFile, "output_image", g2s::reporting::outputName(uniqueID,1));
+	g2s::reporting::logParameter(reportFile, "output_index", g2s::reporting::outputName(uniqueID,2));
 	g2s::reporting::logParameter(reportFile, "simulation_path_size", std::to_string((unsigned long long)simulationPathSize));
 
 	importDataIndex=(unsigned *)id._data;
@@ -2280,8 +2270,10 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		break;
 	case vectorSim:
 		fprintf(reportFile, "%s\n", "vector sim");
-		matched=simulation(reportFile, DI, TIs, kernels, QSM, pathPositionArray, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
-			(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors, (!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, maxNK, withPathOptim, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
+		g2s::withNeighborPaths(pathPositionArray,DI,circularSimulation,transformContextPtr,[&](auto& paths){
+			matched=simulation(reportFile, DI, TIs, kernels, QSM, paths, simulationPathIndex+beginPath, simulationPathSize-beginPath, (useUniqueTI4Sampling ? &idImage : nullptr ),
+				(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr ), seedForIndex, importDataIndex, nbNeighbors, (!numberOfNeigboursImage.isEmpty() ? &numberOfNeigboursImage : nullptr ), (!kValueImage.isEmpty() ? &kValueImage : nullptr ), categoriesValues, nbThreads, fullStationary, circularSimulation, forceSimulation, maxNK, withPathOptim, posteriorPath.data(), simulationUpdateCallback, simulationUpdateCallbackUserData, transformContextPtr);
+		});
 		break;
 	case augmentedDimSim:
 		fprintf(reportFile, "%s\n", "augmented dimension sim");
@@ -2340,35 +2332,11 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	if(matched && usePaddedDomain){
 		g2s::DataImage croppedId=qs_padding_utils::cropDataImageCenter(id,spatialPadding,outputDims);
 		g2s::DataImage croppedDI=qs_padding_utils::cropDataImageCenter(DI,spatialPadding,outputDims);
-		// to remove later
-		croppedId.write(outputIndexFilename);
-		croppedDI.write(outputFilename);
-		//end to remove
-
-		// new filename
-		croppedId.write(std::string("im_2_")+std::to_string(uniqueID));
-		croppedDI.write(std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-		g2s::reporting::logOutput(reportFile, "index_image", outputIndexFilename, croppedId);
-		g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, croppedDI);
-		g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), croppedId);
-		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), croppedDI);
+		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",croppedId,outputIndexFilename);
+		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",croppedDI,outputFilename);
 	}else if(matched){
-		// to remove later
-		id.write(outputIndexFilename);
-		DI.write(outputFilename);
-		//end to remove
-
-		// new filename
-		id.write(std::string("im_2_")+std::to_string(uniqueID));
-		DI.write(std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 1, "simulation", std::string("im_1_")+std::to_string(uniqueID));
-		g2s::reporting::recordOutputDescriptor(reportFile, 2, "indexmap", std::string("im_2_")+std::to_string(uniqueID));
-		g2s::reporting::logOutput(reportFile, "index_image", outputIndexFilename, id);
-		g2s::reporting::logOutput(reportFile, "simulation_image", outputFilename, DI);
-		g2s::reporting::logOutput(reportFile, "index_image_runtime", std::string("im_2_")+std::to_string(uniqueID), id);
-		g2s::reporting::logOutput(reportFile, "simulation_image_runtime", std::string("im_1_")+std::to_string(uniqueID), DI);
+		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
+		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
 	}
 
 	free(simulationPathIndex);

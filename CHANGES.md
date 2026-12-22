@@ -1,5 +1,23 @@
 # Changes
 
+## 1.1.0 (unreleased)
+
+- Added header-only XXH3-128 cache keys for image and JSON uploads and native output files. The shared interfaces negotiate SHA-256 compatibility with older servers.
+- Use gzip level 1 for new native index maps. Other compressed images retain the default gzip setting.
+- Check completion every 50 ms in native clients while keeping progress and log refreshes at 600 ms and collecting the final update.
+- Removed duplicate output writes and the automatic numeric, `id_`, `nw_` and `path_` aliases. Use numbered `im_<position>_<job>` artifacts or explicit CLI aliases. Positional interface returns remain available.
+- Added an optional CUDA plugin for conditional and unconditional 2D and 3D Echo Sampling, with visible device selection by ordinal or GPU UUID.
+- Reuse CUDA ES candidate storage after the last dependent level and reconstruct ordered neighbors from ranks instead of retaining a dense forward graph. Rebuild the worker and plugin together for the v4 interface.
+- Added optional adaptive ES proposals on CPU and CUDA, shared seeded ranking rules and replay tests across worker counts and CUDA block sizes.
+- Compressed nearby CUDA ES dependencies and added exact early rejection in hard-data and fallback searches. CUDA ES now accepts kernels, radial weights and coherence penalties.
+- Added optional batched ES exploration with a lower bound for observations outside the training support. The optional CUDA proposal generator eliminates two bulk transfers and uses a separate random stream.
+- Added a standalone compilation check for a categorical Metal scorer.
+- Fixed NDS progress reporting for fewer than 100 cells, initialized the full path and excluded conditioned cells from candidate selection.
+- Added native Echo Sampling (`es`) for continuous or categorical grids with 1 to 16 spatial dimensions, with source maps, hard conditioning and the common vector simulation scheduler.
+- ES uses all image axes for offsets, hard data, proposals and scoring. ES prepares a shared nD neighbour path before hard-data initialization and uses the same compact traversal as QS and DS. Oversized searches share the nearest offsets and generate more only as needed. The non-wrapping `DataImage::indexWithDelta` overload works at every native rank. Circular searches keep their wrapping behaviour.
+- QS and DS use the same lookup for ordinary vector searches while preserving kernel order. DS also reuses each candidate origin during non-circular TI scoring.
+- Aligned the vector path optimization prepass with the traversal for externally supplied path ranks. Samplers can now opt into handling empty neighborhoods.
+
 ## 2026-12-13
 
 - Fixed native QuickSampling CUDA ranking for categorical, continuous and mixed variables. Rebuild the executable and plugin together. Previous categorical and mixed CUDA simulations may be invalid.

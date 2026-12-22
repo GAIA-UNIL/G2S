@@ -18,6 +18,7 @@
 #ifndef DATA_IMAGE_HPP
 #define DATA_IMAGE_HPP
 
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
@@ -31,8 +32,8 @@
 #include "OperationMatrix.hpp"
 
 char* loadRawData(const char * hash, size_t* outSize=nullptr);
-char* writeRawData(char* data, bool compresed=false);
-void createLink(char* outputFullFilename, char* fullFilename);
+char* writeRawData(char* data, bool compressed=false, g2s::GzipLevel level=g2s::GzipLevel::Default);
+void createLink(const std::string& target, const std::string& name);
 
 namespace g2s{
 
@@ -279,7 +280,8 @@ class DataImage{
 		_data=nullptr;		
 	}
 
-	inline void write(std::string filename, bool compresed=true){
+	inline void write(const std::string& filename, bool compressed=true, const std::string& alias="",
+	                  GzipLevel level=GzipLevel::Default){
 		if(!isSafeDataImageName(filename)){
 			fprintf(stderr, "invalid DataImage name '%s': use only letters, digits, '_', '.', or '-'\n",filename.c_str());
 			return;
@@ -287,7 +289,9 @@ class DataImage{
 #ifdef G2S_BROWSER_BUILD
 		// MEMFS is private to the Web Worker. Write an uncompressed temporary
 		// bgrid so repeated jobs can remove it instead of retaining hashed copies.
-		(void)compresed;
+		(void)compressed;
+		(void)alias;
+		(void)level;
 		char* raw=serialize();
 		const size_t fullSize=*reinterpret_cast<size_t*>(raw);
 		char fullFilename[2048];
@@ -303,24 +307,17 @@ class DataImage{
 		return;
 #else
 		char* raw=serialize();
-		char* outputName=writeRawData(raw,compresed);
+		char* outputName=writeRawData(raw,compressed,level);
 		free(raw);
 		if(!outputName) return;
-		//fprintf(stderr, "save as %s\n",outputName );
-		//fprintf(stderr, "save as %s\n",filename.c_str() );
-		if(!isSafeDataImageName(filename)){
-			fprintf(stderr, "invalid DataImage name '%s': use only letters, digits, '_', '.', or '-'\n",filename.c_str());
-			free(outputName);
-			return;
-		}
-		char fullFilename[2048];
-		char outputFullFilename[2048];
-		char extra[16]={0};
-		if(compresed) strcpy(extra,".gz");
-		snprintf(fullFilename,2048,"/tmp/G2S/data/%s.bgrid%s",filename.c_str(),extra);
-		snprintf(outputFullFilename,2048,"/tmp/G2S/data/%s.bgrid%s",outputName,extra);
-		createLink(outputFullFilename, fullFilename);
+		const std::string suffix=compressed ? ".bgrid.gz" : ".bgrid";
+		const std::string target=std::string("/tmp/G2S/data/")+outputName+suffix;
 		free(outputName);
+		createLink(target, "/tmp/G2S/data/"+filename+suffix);
+		if(!alias.empty() && alias!=filename){
+			if(isSafeDataImageName(alias)) createLink(target, "/tmp/G2S/data/"+alias+suffix);
+			else fprintf(stderr, "invalid DataImage alias '%s'\n",alias.c_str());
+		}
 #endif
 	}
 
@@ -339,6 +336,41 @@ class DataImage{
 			result*=_dims[i];
 		}
 		return result;
+	}
+
+	// Non-circular lookup. Decode a valid centre once, for lags bounded by
+	// reach. Coordinates are in image order (first axis varies fastest).
+	using AxisSizes=std::array<unsigned,MaxDimensions>;
+	struct DeltaOrigin {
+		AxisSizes coordinates;
+		unsigned cell;
+		bool interior;
+	};
+	DeltaOrigin deltaOrigin(unsigned cell,const AxisSizes& reach) const {
+		DeltaOrigin origin{{},cell,true};
+		for(size_t d=0;d<_dims.size();++d) {
+			const unsigned size=_dims[d];
+			const unsigned x=cell%size;
+			cell/=size;
+			origin.coordinates[d]=x;
+			origin.interior &= x>=reach[d] && size-x>reach[d];
+		}
+		return origin;
+	}
+
+	// h contains one signed component per image axis. A rejected neighbour
+	// leaves location untouched. Circular callers use the wrapping overload.
+	bool indexWithDelta(unsigned& location,const DeltaOrigin& c,const int* h) const {
+		if(!c.interior) {
+			for(size_t d=0;d<_dims.size();++d)
+				if(c.coordinates[d]+unsigned(h[d])>=_dims[d]) return false;
+		}
+		// Unsigned arithmetic handles negative displacements modulo the index
+		// range. For a valid neighbour the sum is its exact in-grid cell index.
+		unsigned delta=0;
+		for(size_t d=_dims.size();d-- > 0;) delta=delta*_dims[d]+unsigned(h[d]);
+		location=c.cell+delta;
+		return true;
 	}
 
 	inline bool indexWithDelta(unsigned &location, unsigned position, const std::vector<int> &deltaVect, int* externalMemory=nullptr){

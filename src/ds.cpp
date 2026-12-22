@@ -25,6 +25,7 @@
 #include "jobManager.hpp"
 #include "jobReporting.hpp"
 #include "simulation.hpp"
+#include "compactNeighbors.hpp"
 #include "directSampling.hpp"
 
 void printHelp(){
@@ -386,17 +387,9 @@ int main(int argc, char const *argv[]) {
 	else if(arg.count("-sti")>1){ fprintf(reportFile,"error: only one -sti is possible\n"); run=false; }
 	arg.erase("-sti");
 
-	if(arg.count("-o")==1){
-		outputFilename=arg.find("-o")->second;
-	}else{
-		outputFilename=std::to_string(uniqueID);
-	}
+	if(arg.count("-o")==1) outputFilename=arg.find("-o")->second;
 	arg.erase("-o");
-	if(arg.count("-oi")==1){
-		outputIndexFilename=arg.find("-oi")->second;
-	}else{
-		outputIndexFilename=std::string("id_")+std::to_string(uniqueID);
-	}
+	if(arg.count("-oi")==1) outputIndexFilename=arg.find("-oi")->second;
 	arg.erase("-oi");
 
 	std::vector<unsigned> nbNeighbors;
@@ -808,8 +801,8 @@ int main(int argc, char const *argv[]) {
 	g2s::reporting::logParameter(reportFile,"scale_map",g2s::reporting::boolString(useScaleMap));
 	g2s::reporting::logParameter(reportFile,"scale_tolerance_map",g2s::reporting::boolString(useScaleToleranceMap));
 	g2s::reporting::logParameter(reportFile,"simulation_path_size",std::to_string((unsigned long long)simulationPathSize));
-	g2s::reporting::logParameter(reportFile,"output_image",outputFilename);
-	g2s::reporting::logParameter(reportFile,"output_index",outputIndexFilename);
+	g2s::reporting::logParameter(reportFile,"output_image",g2s::reporting::outputName(uniqueID,1));
+	g2s::reporting::logParameter(reportFile,"output_index",g2s::reporting::outputName(uniqueID,2));
 
 	DirectSamplingModule DSM(&TIs,&kernels[0],DI._types,continuousNormPowerByVariable,threshold,mer,considerTiAsCircular);
 
@@ -860,11 +853,13 @@ int main(int argc, char const *argv[]) {
 			posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
 	}else{
 		fprintf(reportFile,"vector sim\n");
-		simulation(reportFile,DI,TIs,kernels,DSM,pathPositionArray,simulationPathIndex+beginPath,numberOfPointToSimulate,
-			(!idImage.isEmpty() ? &idImage : nullptr),(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr),
-			seedForIndex,importDataIndex,nbNeighbors,(!numberOfNeighboursImage.isEmpty() ? &numberOfNeighboursImage : nullptr),
-			(!kValueImage.isEmpty() ? &kValueImage : nullptr),categoriesValues,nbThreads,false,circularSimulation,forceSimulation,
-			false,withPathOptim,posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
+		g2s::withNeighborPaths(pathPositionArray,DI,circularSimulation,transformContextPtr,[&](auto& paths){
+			simulation(reportFile,DI,TIs,kernels,DSM,paths,simulationPathIndex+beginPath,numberOfPointToSimulate,
+				(!idImage.isEmpty() ? &idImage : nullptr),(!kernelIndexImage.isEmpty() ? &kernelIndexImage : nullptr),
+				seedForIndex,importDataIndex,nbNeighbors,(!numberOfNeighboursImage.isEmpty() ? &numberOfNeighboursImage : nullptr),
+				(!kValueImage.isEmpty() ? &kValueImage : nullptr),categoriesValues,nbThreads,false,circularSimulation,forceSimulation,
+				false,withPathOptim,posteriorPath.data(),nullptr,nullptr,transformContextPtr,&kernelFlatIndexArray,seed);
+		});
 	}
 	auto end=std::chrono::high_resolution_clock::now();
 	cleanCategoricalSingletons(DI,protectedMask);
@@ -874,16 +869,8 @@ int main(int argc, char const *argv[]) {
 	g2s::reporting::recordMetric(reportFile,"duration_ms",std::to_string((long long)time));
 	g2s::reporting::markFinished(reportFile,time);
 
-	id.write(outputIndexFilename);
-	DI.write(outputFilename);
-	id.write(std::string("im_2_")+std::to_string(uniqueID));
-	DI.write(std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile,1,"simulation",std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile,2,"indexmap",std::string("im_2_")+std::to_string(uniqueID));
-	g2s::reporting::logOutput(reportFile,"index_image",outputIndexFilename,id);
-	g2s::reporting::logOutput(reportFile,"simulation_image",outputFilename,DI);
-	g2s::reporting::logOutput(reportFile,"index_image_runtime",std::string("im_2_")+std::to_string(uniqueID),id);
-	g2s::reporting::logOutput(reportFile,"simulation_image_runtime",std::string("im_1_")+std::to_string(uniqueID),DI);
+	g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
+	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
 
 	free(seedForIndex);
 	free(simulationPathIndex);

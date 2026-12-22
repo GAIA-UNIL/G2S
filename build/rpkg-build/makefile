@@ -34,7 +34,7 @@ all: build
 dirs:
 	@mkdir -p $(PKG_R_DIR) $(PKG_SRC_DIR) $(PKG_INC_DIR) $(PKG_MAN_DIR)
 
-$(PKG_DIR)/DESCRIPTION: | dirs
+$(PKG_DIR)/DESCRIPTION: $(VERSION_FILE) | dirs
 	@echo "Package: $(PKG_NAME)" > $@
 	@echo "Type: Package" >> $@
 	@echo "Title: Interface to the G2S Geostatistical Server" >> $@
