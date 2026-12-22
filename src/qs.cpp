@@ -56,6 +56,7 @@ typedef unsigned jobIdType;
 #include "simulationAugmentedDim.hpp"
 #include "quantileSamplingModule.hpp"
 #include "jobReporting.hpp"
+#include "l1Options.hpp"
 #include "qsDistributedUtils.hpp"
 #include "qsPaddingUtils.hpp"
 #include "qsTransformUtils.hpp"
@@ -83,6 +84,9 @@ struct QsDistributedSendContext{
 	std::mutex queueMutex;
 	std::condition_variable queueCv;
 	std::deque<std::vector<unsigned char> > queue;
+	// one flag per cell of the padded grid: true if the cell can lie in the halo of a neighbouring job.
+	// Empty means that every simulated cell is published.
+	std::vector<unsigned char> neededByNeighbor;
 	QsDistributedSendContext():
 		progressCompleted(0ULL),
 		progressLastPrintedPercent(-1){}
@@ -308,27 +312,37 @@ static void enqueueDistributedSimulationUpdate(g2s_simulation_update_kind kind,
 		return;
 	}
 
-	std::vector<unsigned char> payload;
-	payload.reserve(1+sizeof(g2s_path_index_t)+sizeof(uint32_t)+sendContext->di->_nbVariable*sizeof(float));
-	payload.push_back(static_cast<unsigned char>(kind));
-	appendRawBytes(payload,globalPathIndex);
-
-	if(kind==g2s_simulation_update_kind::Vector){
-		const uint32_t valueCount=static_cast<uint32_t>(sendContext->di->_nbVariable);
-		appendRawBytes(payload,valueCount);
-		const float* valuePtr=sendContext->di->_data+static_cast<size_t>(localIndex)*sendContext->di->_nbVariable;
-		const unsigned char* rawValues=reinterpret_cast<const unsigned char*>(valuePtr);
-		payload.insert(payload.end(),rawValues,rawValues+sizeof(float)*valueCount);
-	}else{
-		const float value=sendContext->di->_data[localIndex];
-		appendRawBytes(payload,value);
+	// A neighbour only needs the cells that fall in its halo: the others are not sent.
+	bool publish=true;
+	if(!sendContext->neededByNeighbor.empty()){
+		const size_t cell=(kind==g2s_simulation_update_kind::Vector) ?
+			static_cast<size_t>(localIndex) : static_cast<size_t>(localIndex)/sendContext->di->_nbVariable;
+		publish=(cell<sendContext->neededByNeighbor.size()) && sendContext->neededByNeighbor[cell]!=0;
 	}
 
-	{
-		std::lock_guard<std::mutex> queueLock(sendContext->queueMutex);
-		sendContext->queue.push_back(std::move(payload));
+	if(publish){
+		std::vector<unsigned char> payload;
+		payload.reserve(1+sizeof(g2s_path_index_t)+sizeof(uint32_t)+sendContext->di->_nbVariable*sizeof(float));
+		payload.push_back(static_cast<unsigned char>(kind));
+		appendRawBytes(payload,globalPathIndex);
+
+		if(kind==g2s_simulation_update_kind::Vector){
+			const uint32_t valueCount=static_cast<uint32_t>(sendContext->di->_nbVariable);
+			appendRawBytes(payload,valueCount);
+			const float* valuePtr=sendContext->di->_data+static_cast<size_t>(localIndex)*sendContext->di->_nbVariable;
+			const unsigned char* rawValues=reinterpret_cast<const unsigned char*>(valuePtr);
+			payload.insert(payload.end(),rawValues,rawValues+sizeof(float)*valueCount);
+		}else{
+			const float value=sendContext->di->_data[localIndex];
+			appendRawBytes(payload,value);
+		}
+
+		{
+			std::lock_guard<std::mutex> queueLock(sendContext->queueMutex);
+			sendContext->queue.push_back(std::move(payload));
+		}
+		sendContext->queueCv.notify_one();
 	}
-	sendContext->queueCv.notify_one();
 
 	if(sendContext->reportFile!=nullptr && sendContext->progressTotal>0ULL){
 		unsigned long long completed=sendContext->progressCompleted.fetch_add(1ULL,std::memory_order_relaxed)+1ULL;
@@ -353,6 +367,8 @@ void printHelp(){
 	printf ("QuickSampling (qs)\n");
 	printf ("Required: -ti <training image> -di <destination image> -dt <types> -k <candidates> -n <neighbors>\n");
 	printf ("Common: -ki <kernel> -sp <path> -s <seed> -j <threads> -fs --forceSimulation -cti -csim\n");
+	g2s::printL1Help();
+	printf ("  -l1refine <off|M|adaptive>  rescore M candidates per TI with exact L1, or start with 8 and check remaining lower bounds (CPU, complete non-circular TIs, all variables L1)\n");
 	printf ("Local controls: -ii <ti index map> -ni <neighbor-count map> -kii <kernel-index map> -kvi <candidate-count map>\n");
 	printf ("Deterministic search-pattern transforms, CPU only:\n");
 	printf ("  -rmi <rotation map>  2D: 1 channel angle in radians; 3D: 4 channels quaternion (qx,qy,qz,qw)\n");
@@ -805,6 +821,28 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		withPathOptim=true;
 	}
 	arg.erase("-wPO");
+
+	// mismatch of the continuous variables: -cn, with the settings of the L1 cosine expansion
+	g2s::L1Options l1Options=g2s::readL1Options(arg, reportFile, run);
+	g2s::L1Refinement refinement;
+	if(arg.count("-l1refine")){
+		const std::string mode=arg.find("-l1refine")->second;
+		bool valid=arg.count("-l1refine")==1;
+		if(mode=="adaptive"){
+			refinement.width=8;
+			refinement.adaptive=true;
+		}else if(mode!="off"){
+			char* end=nullptr;
+			const unsigned long width=std::strtoul(mode.c_str(),&end,10);
+			if(mode.empty() || mode[0]=='-' || *end || !width || width>=std::numeric_limits<unsigned>::max()) valid=false;
+			else refinement.width=unsigned(width);
+		}
+		if(!valid){
+			fprintf(reportFile,"-l1refine requires one value: off, a positive integer or adaptive\n");
+			return 1;
+		}
+		arg.erase("-l1refine");
+	}
 
 	//add extra paremetre here
 	float alpha=0;
@@ -1504,11 +1542,37 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		kernels[i]=g2s::DataImage::offsetKernel4categories(kernels[i],numberOfComputedVariablesPerVariable);
 	}
 
+	// L1 variables: the continuous variables requested with -cn 1 get a cosine expansion
+	std::vector<g2s::L1Expansion> l1Expansions;
+	if(!g2s::makeL1Expansions(l1Options, TIs, DI, reportFile, l1Expansions)) return 0;
+	if(refinement.width){
+		if(withGPU || cudaRequested || needCrossMeasurement || considerTiAsCircular || augmentedDimensionSimulation ||
+		   !std::all_of(l1Expansions.begin(),l1Expansions.end(),[](const g2s::L1Expansion& e){
+			   return e.active() && e.range()>0 && std::isfinite(e.range());
+		   })){
+			fprintf(reportFile,"-l1refine requires CPU QS, complete non-circular TIs, no -adsim and -cn 1 for every variable with a finite positive range\n");
+			return 1;
+		}
+		for(auto& kernel:kernels){
+			for(unsigned j=0;j<kernel.dataSize();++j){
+				const float w=kernel._data[j];
+				if(std::isnan(kernel._data[j-j%kernel._nbVariable])) continue; // masked lag
+				if(!std::isfinite(w) || w<0.f){
+					fprintf(reportFile,"-l1refine requires finite non-negative weights at every included lag\n");
+					return 1;
+				}
+			}
+		}
+		refinement.prepare(TIs,l1Expansions);
+		fprintf(reportFile,"L1 refinement: %s, initial width %u per TI (at least ceil(k))\n",
+		        refinement.adaptive ? "adaptive" : "fixed", refinement.width);
+	}
+
 	std::vector<std::vector<conversionType> > conversionTypeVectorMainVector;
 	std::vector<g2s::OperationMatrix> coefficientMatrix;
 	std::vector<std::vector<std::vector<conversionType> > > conversionTypeVectorConstVector;
 	std::vector<std::vector<std::vector<float> > > conversionCoefVectorConstVector;
-	TIs[0].generateCoefMatrix4Xcorr(coefficientMatrix, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, needCrossMeasurement, categoriesValues);
+	TIs[0].generateCoefMatrix4Xcorr(coefficientMatrix, conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, needCrossMeasurement, categoriesValues, l1Expansions);
 
 
 	for (size_t i = 0; i < TIs.size(); ++i)
@@ -1516,7 +1580,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		SharedMemoryManager* smm=new SharedMemoryManager(TIs[i]._dims);
 		if(considerTiAsCircular) smm->_fftSize=smm->_srcSize; // padding changes the period
 
-		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues);
+		std::vector<std::vector<g2s::DataImage> > variablesImages=TIs[i].convertInput4Xcorr(smm->_fftSize, needCrossMeasurement, categoriesValues, l1Expansions);
 
 		for (size_t j = 0; j < variablesImages.size(); ++j)
 		{
@@ -1572,6 +1636,7 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 	}
 
 	QuantileSamplingModule QSM(computeDeviceModuleArray,(kernels.size()==1 ? &kernels[0]:nullptr),nbCandidate,conversionTypeVectorMainVector, conversionTypeVectorConstVector, conversionCoefVectorConstVector, noVerbatim, !needCrossMeasurement, nbThreads, nbThreadsOverTi, nbThreadsLastLevel, useUniqueTI4Sampling);
+	if(refinement.width) QSM.setL1Refinement(refinement);
 
 	std::vector<g2s_path_index_t> posteriorPath;
 	const g2s_path_index_t maxPosteriorValue=std::numeric_limits<g2s_path_index_t>::max();
@@ -1618,6 +1683,37 @@ int g2sQsProgramMain(int argc, char const *argv[]) {
 		distributedSendContext.posteriorPath=posteriorPath.data();
 		distributedSendContext.posteriorPathSize=posteriorPath.size();
 		distributedSendContext.jobId=uniqueID;
+		if(usePaddedDomain){
+			// The halo of a neighbour reaches spatialPadding cells into this subdomain, from each of its sides.
+			const size_t cellCount=DI.dataSize()/DI._nbVariable;
+			distributedSendContext.neededByNeighbor.assign(cellCount,0);
+			size_t neededCount=0;
+			for (size_t cell = 0; cell < cellCount; ++cell)
+			{
+				const std::vector<unsigned> coord=qs_padding_utils::indexToCoord(static_cast<unsigned>(cell),DI._dims);
+				bool inside=true;
+				bool nearBorder=false;
+				for (size_t dim = 0; dim < coord.size(); ++dim)
+				{
+					const unsigned centerBegin=spatialPadding[dim];
+					const unsigned centerEnd=spatialPadding[dim]+outputDims[dim];
+					if(coord[dim]<centerBegin || coord[dim]>=centerEnd){
+						inside=false;
+						break;
+					}
+					if(spatialPadding[dim]>0 &&
+						(coord[dim]-centerBegin<spatialPadding[dim] || centerEnd-1-coord[dim]<spatialPadding[dim])){
+						nearBorder=true;
+					}
+				}
+				if(inside && nearBorder){
+					distributedSendContext.neededByNeighbor[cell]=1;
+					neededCount++;
+				}
+			}
+			fprintf(reportFile, "distributed mode: %zu of %zu cells are within reach of a neighbor and will be published\n",
+				neededCount, cellCount);
+		}
 	}
 #endif
 

@@ -53,6 +53,83 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-f` | f=1/k equivalent to f of DS with a threshold to 0. | |
 | `-nV` | No Verbatim, i.e. prohibits neighbors in the training image to be neighbors in the simulation. (experimental). | |
 | `--forceSimulation` | Restimulate a value even if already existing. | |
+| `-cn` / `-cnorm` | Mismatch used for continuous variables, with the same flag as AS and DS: 2 &rarr; squared difference, L2 (default); 1 &rarr; absolute difference, L1, computed as a truncated cosine expansion (see [L1 mismatch](#l1-mismatch-for-continuous-variables)). One value for all continuous variables or one value per continuous variable (e.g., <code>'-cn',2,1</code>). QS accepts only 1 and 2. | |
+| `-l1k` | Number of harmonics K &ge; 1 of the L1 expansion, default 3. See [L1 mismatch](#l1-mismatch-for-continuous-variables) for the accuracy and the cost. One value or one per continuous variable. | |
+| `-l1w` | Weights of the harmonics of the L1 expansion: `minimax` (default) or `fourier`. One value or one per continuous variable. | |
+| `-l1r` | Range `min:max` that the L1 expansion maps to [0, 1], or `auto` (default). One value or one per continuous variable. | |
+| `-l1refine` | Optional [direct L1 rescoring](#refining-candidates-with-direct-l1) in CPU QS. Accepts `off` (default), a positive integer or `adaptive`. | |
+
+### L1 mismatch for continuous variables
+
+By default QS compares continuous values with the squared difference (L2). With `-cn 1` a continuous variable is compared with the absolute difference (L1), which penalizes large differences less and is therefore less sensitive to outliers. L2 stays the default and its results are unchanged.
+
+#### Parameters
+
+| Flag | Values | Default | Effect |
+| ---- | ------ | ------- | ------ |
+| `-cn` / `-cnorm` | `1` or `2` | `2` | Selects L1 or L2. Same flag as AS and DS, but QS accepts only 1 and 2. |
+| `-l1k` | integer K &ge; 1 | `3` | Number of harmonics: accuracy against cost, see the table below. No upper limit; a warning is recorded above 10. |
+| `-l1w` | `minimax`, `fourier` | `minimax` | Weights of the harmonics. Both never exceed the true L1 and are exact for identical values. `minimax` is fitted to L1 and selects candidates closer to those of the exact L1; `fourier` uses the series coefficients and needs no fit. |
+| `-l1r` | `auto`, `min:max` | `auto` | Range mapped to [0, 1]. `auto` takes the minimum and maximum over the training images and the conditioning data. Both bounds can be negative (`-2.5:4`). |
+
+Each flag takes one value for all continuous variables, or one value per continuous variable in the order of `-dt`. Categorical variables are skipped and take no value: with `-dt 1,0,0`, `'-cn',2,1` sets L2 for the second variable and L1 for the third.
+
+#### How it works
+
+QS needs a mismatch that can be written as a sum of cross-correlations. For L2 this is exact (T&sup2;, &minus;2TS, S&sup2;). For L1, values are first mapped to [0, 1] with the range given by `-l1r`, so that a difference d lies in [&minus;1, 1], where
+
+|d| = (4/&pi;&sup2;) &sum;<sub>m&ge;0</sub> (1 &minus; cos((2m+1)&pi;d)) / (2m+1)&sup2;
+
+and each cosine separates into cos(k&pi;T)cos(k&pi;S) + sin(k&pi;T)sin(k&pi;S). QS keeps the first K harmonics (`-l1k`), which adds a cosine and a sine channel per harmonic to the same decomposition as L2 and the categorical variables. Kernel weights, missing values in the training image, multiple training images and multivariate simulations therefore work as with L2.
+
+#### Refining candidates with direct L1
+
+The single `-l1refine` setting applies to the whole query. It leaves the sampling parameter `-k` unchanged. With `-k 1.2`, for example, QS can draw either of the first two ranked candidates.
+
+- `-cn 1` or `-cn 1 -l1refine off` keeps the original cosine ranking.
+- `-cn 1 -l1k 2 -l1refine 8` computes four FFT channels per variable and evaluates the eight leading positions per eligible training image by direct weighted absolute differences. It can miss a better position outside this shortlist. The width increases to at least the local rounded-up k.
+- `-cn 1 -l1refine adaptive` starts with eight positions per image, again keeping at least the rounded-up k. QS then checks every other position where the lower bound could beat or tie the current last retained score. As better positions enter the selection, that threshold decreases. In the worst case every valid position needs checking.
+
+Both modes use the original training-image offsets and kernel, skip missing query values, respect candidate exclusions, and clamp both values to the range used by the expansion. Output values remain unchanged by clamping. Ties in direct scores use seeded tie-breaking. Use complete non-circular training images, continuous L1 variables only and finite non-negative weights on included lags. GPU and augmented-dimension searches are unsupported.
+
+Adaptive pruning is exact in real arithmetic for valid lower bounds. The implementation compensates for possible overshoot between fit points using a curvature bound and adds a safety margin for single-precision FFT roundoff. This margin is empirical. For an exhaustive cross-check on a small image, set the shortlist width at least as large as the padded FFT grid.
+
+Run `make -C test/qs_l1` for comparisons with brute force and `make -C test/qs_l1 replay` for the CPU query driver. Its input format is described in `test/qs_l1/replay.cpp`. After building QS, run `python3 test/qs_l1/check_cli.py` with NumPy installed to compare adaptive and exhaustive simulations and index maps in 2D and 3D.
+
+#### Approximation error and cost
+
+The truncation is an approximation of L1. The errors below are for one pair of values, as a fraction of the range. The cost is for one continuous variable.
+
+| K | `fourier` max error | `fourier` RMS error | `minimax` max error | `minimax` RMS error | FFT channels | Simulation time vs L2 |
+| -: | -: | -: | -: | -: | -: | -: |
+| L2 | exact | exact | exact | exact | 2 | &times;1 |
+| 1 | 0.189 | 0.101 | 0.121 | 0.074 | 2 | &times;1.0 |
+| 2 | 0.099 | 0.052 | 0.055 | 0.033 | 4 | &times;1.5 |
+| 3 (default) | 0.067 | 0.034 | 0.035 | 0.021 | 6 | &times;2.0 |
+| 5 | 0.040 | 0.021 | 0.020 | 0.012 | 10 | &times;3.0 |
+| 10 | 0.020 | 0.010 | 0.009 | 0.006 | 20 | &times;5.3 |
+
+- The maximum error is over all differences in [&minus;1, 1], the RMS error is for differences uniformly spread over that interval.
+- FFT channels is the number of forward FFTs per simulated node, and also the number of transformed copies of each training image kept in memory. The time does not grow as fast as the channel count because the inverse FFT and the candidate selection are shared.
+- The times were measured on one configuration (stone training image 200&times;200, simulation 500&times;500, `-k 1.2 -n 50`, 6 threads, Apple M1 Pro). Expect the ratios to vary with the image sizes and the hardware.
+- With `fourier` weights the maximum error is only reached for values at opposite ends of the range. Near zero the truncated expansion is quadratic: it behaves like L2 for differences smaller than about 1/(4K) of the range, and like L1 beyond.
+- The `minimax` weights are those with the smallest maximum error when the constant of the expansion is 1/2; the constant is then lowered so that identical values have a mismatch of exactly zero, which doubles that maximum error (the values of the table) without changing the ranking of the candidates on a complete training image.
+
+#### Consequences to keep in mind
+
+- **A realization differs from the L2 one.** With the same seed, L1 and L2 select different candidates. The statistics stay close; individual pixels do not.
+- **Units.** The L1 mismatch is in the units of the variable, as |T &minus; S|, where L2 is in squared units. In a multivariate simulation that mixes L1 and L2 variables, the kernel weights therefore balance the variables differently than with L2 everywhere: rescale the kernels or the variables accordingly.
+- **Range.** With `auto`, nothing lies outside the range, because simulated values are copies of training values. With an explicit range, values outside it are clamped for the comparison only (the simulated values are not modified). Keep the range as tight as the data: a range much wider than the data wastes harmonics, since the errors of the table are fractions of the range.
+- **Same mismatch across runs.** With `auto`, each run computes the range from its own inputs. When several runs must share exactly the same mismatch (e.g., distributed QS), set the range explicitly.
+- **Memory.** Each L1 variable keeps 2K transformed copies of each training image instead of 2.
+- **Log.** The settings used are written to the job log for each L1 variable (`variable 0 : L1 mismatch, 3 harmonic(s), minimax weights, range [0, 255]`).
+
+#### Related changes
+
+- **Negative values on the command line.** For every algorithm, a token that starts with `-` followed by a digit or a dot is read as a value of the previous flag, not as a new flag (`-l1r -2.5:4`, `-5`, `-.5`). No flag name starts with a digit or a dot.
+- **Reported error with categorical variables.** The part of the mismatch that is the same for every candidate is now read from the right column when a continuous variable follows a categorical one. This changes the reported error of such runs, not which candidate is selected when the training image is complete. Continuous-only L2 runs are unchanged.
+- **Several categorical variables.** Each categorical variable now uses its own list of categories when the training image is prepared; before, the list of the first categorical variable was used for all of them.
+- **Legacy `ds-l`.** It accepts the same four flags. When every variable uses L1, `-th` is the mean absolute difference as a fraction of the range and is not squared; see [DirectSampling](DirectSampling.md).
 
 ### Deterministic transformed search patterns
 
@@ -84,6 +161,10 @@ Current examples are grouped under `example/python/qs/` and `example/matlab/qs/`
 
 ### Unconditional simulation
 {% include include_code.md examplePath="qs/unconditionalSimulation" %}
+
+### Unconditional simulation with the L1 mismatch
+The same simulation with L2, with L1 and its default settings, and with L1 and explicit settings.
+{% include include_code.md examplePath="qs/unconditionalSimulationL1" %}
 
 ### Conditional simulation
 {% include include_code.md examplePath="qs/conditionalSimulation" %}

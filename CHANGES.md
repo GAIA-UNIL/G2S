@@ -23,6 +23,21 @@
 - Fixed native QuickSampling CUDA ranking for categorical, continuous and mixed variables. Rebuild the executable and plugin together. Previous categorical and mixed CUDA simulations may be invalid.
 - Fixed stale neighbourhood entries, border and source masks, categorical expansion with missing values, and score comparisons across training images with unequal FFT volumes. These shared fixes can change CPU results in those cases. See the [validation report](benchmark/qs_cuda/README.md).
 
+## 2026-12-11
+
+- CPU QS can now rescore a fixed shortlist or adaptively check the remaining L1 lower bounds before the usual draw. Set `-cn 1 -l1refine 8` or `-cn 1 -l1refine adaptive`. Existing runs retain their original selection method.
+
+## 2026-11-28
+
+- QS: continuous variables can be compared with an L1 (absolute difference) mismatch instead of L2, per continuous variable, with `-cn 1` (or `-cnorm 1`, the flag already used by AS and DS). L1 is computed as a truncated odd-harmonic cosine expansion inside the existing cross-correlation decomposition; `-l1k` sets the number of harmonics (default 3), `-l1w` the weights (`fourier`, default, or `minimax`) and `-l1r` the normalisation range (default: training images and conditioning data). L2 stays the default, with unchanged results. See `docs/algorithms/QuickSampling.md`.
+- Documentation: `docs/algorithms/QuickSampling.md` describes the L1 flags, a table of the approximation error and of the cost per number of harmonics, and the consequences of the related changes; `qs/unconditionalSimulationL1` (Python and MATLAB) compares L2, L1 and L1 with explicit settings.
+- The legacy `ds-l` accepts the same L1 settings. When every variable uses L1, `-th` is the mean absolute difference as a fraction of the range and is not squared.
+- `-l1k` has no upper limit; a warning is recorded above 10 harmonics.
+- Command line: a token starting with `-` followed by a digit or a dot is read as a value, not as a flag, for every algorithm (e.g., `-l1r -2.5:4`). No flag name starts with a digit or a dot.
+- Fixed: the terms of the mismatch that are the same for every candidate are now listed per neighbor column (one per continuous variable, one per category). A continuous variable placed after a categorical one read the column of a category before; this changes the reported error of such runs, not the L2 results of continuous-only runs.
+- Fixed: with several categorical variables, the training-image indicators and `computeMagninals` used the categories of the first categorical variable for all of them.
+- The channel conversions (`conversionType`) carry their parameters, and the neighbor conversion is a single function shared by `QuantileSamplingModule` and `ThresholdSamplingModule` (`SamplingModule::convertNeighborhood`). The L1 command-line settings are in `include/l1Options.hpp`. `test/qs_l1` compares the L1 mismatch map with a brute-force computation.
+
 ## 2026-11-11
 
 - The MATLAB interface is now built on the C++ MEX / MATLAB Data API (`src_interfaces/matlab_interface_modern.cpp`, R2018a+), ported onto the 1.0 interface template (result struct, `-legacy_output`, `-returnMeta`, job-grid JSON, browser transport). The C API interface (`matlab_interface.cpp`) remains available with `G2S_MATLAB_LEGACY_API=1`.

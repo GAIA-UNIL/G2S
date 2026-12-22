@@ -178,3 +178,7 @@ change_odc.md
 
 # Machine-specific timing reports and traces
 /benchmark/out/
+
+# Local query streams and result files for the L1 replay driver
+/test/qs_l1/*.queries
+/test/qs_l1/*.matches
