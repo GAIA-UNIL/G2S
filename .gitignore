@@ -170,7 +170,6 @@ change_odc.md
 /test/echo_sampling/check_offsets-san
 /test/echo_sampling/check_offsets-san.exe
 /test/echo_sampling/check_offsets*.dSYM/
-/test/qs_kernels/out/
 /test/qs_kernels/check_neighbors
 /test/qs_kernels/check_neighbors.exe
 /test/qs_kernels/check_neighbors-san

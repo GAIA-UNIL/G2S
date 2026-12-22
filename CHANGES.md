@@ -12,7 +12,7 @@
 - Compressed nearby CUDA ES dependencies and added exact early rejection in hard-data and fallback searches. CUDA ES now accepts kernels, radial weights and coherence penalties.
 - Added optional batched ES exploration with a lower bound for observations outside the training support. The optional CUDA proposal generator eliminates two bulk transfers and uses a separate random stream.
 - Added a standalone compilation check for a categorical Metal scorer.
-- Fixed a division by zero in NDS progress reporting for fewer than 100 cells to simulate.
+- Fixed NDS progress reporting for fewer than 100 cells, initialized the full path and excluded conditioned cells from candidate selection.
 - Added native Echo Sampling (`es`) for continuous or categorical grids with 1 to 16 spatial dimensions, with source maps, hard conditioning and the common vector simulation scheduler.
 - ES uses all image axes for offsets, hard data, proposals and scoring. ES prepares a shared nD neighbour path before hard-data initialization and uses the same compact traversal as QS and DS. Oversized searches share the nearest offsets and generate more only as needed. The non-wrapping `DataImage::indexWithDelta` overload works at every native rank. Circular searches keep their wrapping behaviour.
 - QS and DS use the same lookup for ordinary vector searches while preserving kernel order. DS also reuses each candidate origin during non-circular TI scoring.

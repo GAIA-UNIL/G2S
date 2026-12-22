@@ -90,6 +90,8 @@ class CacheTests(unittest.TestCase):
         result = g2s(*OPTIONS, "-a", "nds", "-ti", ti, "-di", di, "-dt", [0, 0],
                      "-s", int(alias[-7:], 16), "-j", 1, "-k", 8, "-nw", 0.5, "-op", alias, "-onw", alias + "_nw")
         job = result["job_id"]
+        np.testing.assert_array_equal(result["simulation"][1, 2], di[1, 2])
+        self.assertTrue(np.all(np.isfinite(result["simulation"])))
         for index, key in enumerate(("simulation", "indexmap", "narrowness", "simulation_path"), 1):
             self.assertEqual(result["artifacts"][key], f"im_{index}_{job}")
             self.check_gzip_level(DATA / f"im_{index}_{job}.bgrid.gz", key)

@@ -1083,8 +1083,8 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 
 	SamplingModule::matchLocation* candidates=(SamplingModule::matchLocation*) malloc( sizeof(SamplingModule::matchLocation) * ni.dataSize()/ni._nbVariable);
 	float* narrownessArray=(float*) malloc( sizeof(float) * ni.dataSize()/ni._nbVariable);
-	std::fill(narrownessArray,narrownessArray+ni.dataSize()/ni._nbVariable-1,std::nanf("0"));
-	std::fill(solvingPath,solvingPath+di.dataSize()/di._nbVariable-1,UINT_MAX);
+	std::fill(narrownessArray,narrownessArray+ni.dataSize()/ni._nbVariable,std::nanf("0"));
+	std::fill(solvingPath,solvingPath+di.dataSize()/di._nbVariable,UINT_MAX);
 
 	std::vector<unsigned> placeToUpdate;
 	placeToUpdate.reserve(di.dataSize()/di._nbVariable);
@@ -1099,7 +1099,8 @@ void narrowPathSimulation(FILE *logFile,g2s::DataImage &di, g2s::DataImage &ni, 
 		if(!hasNaN){
 			solvingPath[i]=0;
 			ni._data[i]=0.f;
-			narrownessArray[i]=0.f;
+			// Conditioned cells have no candidate and must never win the minimum.
+			narrownessArray[i]=INFINITY;
 		}else{
 			placeToUpdate.push_back(i);
 		}
