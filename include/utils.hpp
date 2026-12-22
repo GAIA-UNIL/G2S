@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <cctype>
 #include <map>
 #include <string>
 #include <sys/stat.h>
@@ -112,17 +113,24 @@ namespace g2s {
 		*nb_core=maxCores+1;
 	}
 
+	// A flag starts with '-' followed by anything but a digit or a dot: no flag name starts with
+	// a digit or a dot, so -5, -1.5, -.5 or -2:4 are (negative) values of the previous flag.
+	inline bool isFlagToken(const char* token){
+		if(token==nullptr || token[0]!='-' || token[1]=='\0') return false;
+		return !(std::isdigit(static_cast<unsigned char>(token[1])) || token[1]=='.');
+	}
+
 	inline std::multimap<std::string, std::string> argumentReader(int argc, char const *argv[]){
 		std::multimap<std::string, std::string> arg;
 		int argic=0;
 		while(argic<argc)
 		{
-			if (argv[argic][0]=='-')
+			if (isFlagToken(argv[argic]))
 			{
 				bool minOne=false;
 				int name=argic;
 				argic++;
-				while((argic<argc)&&(argv[argic][0]!='-'))
+				while((argic<argc)&&(!isFlagToken(argv[argic])))
 				{
 					arg.insert(std::pair<std::string,std::string>(std::string(argv[name]),std::string(argv[argic])));
 					argic++;
