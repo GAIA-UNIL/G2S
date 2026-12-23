@@ -1,88 +1,34 @@
 ---
-title: Distributed QuickSampling
+title: "Distribute QuickSampling across multiple jobs"
+description: "Split a QuickSampling grid into subdomains, exchange boundary data and test the workflow on one computer before running it on a Slurm cluster."
 author:
   - Mathieu Gravey
 date: 2026-04-19
 toc: true
 redirect_from:
   - /algorithms/distributed-qs
+last_modified_at: 2026-12-23
 ---
 
 # Distributed QuickSampling
 
-Distributed QuickSampling is the cluster-oriented execution mode of QS. From a documentation point of view it is best treated as a separate workflow: the local QS flags still control the simulation itself, while an additional set of distributed inputs describes how several jobs are organized across a grid of subdomains.
-
-Use this mode when a simulation is split into multiple QS jobs that need to exchange information across neighboring subdomains. For standard local or single-node simulations, refer to [QuickSampling]({{ site.baseurl }}/algorithms/QuickSampling.html).
-
-## Launchers
-
-Distributed QS is exposed through three launcher names that are used with the `-a` flag:
-
-| Entry | Role |
-| ---- | ---- |
-| `qs_prep` | Prepare per-job TI and DI names such as `input_ti_0_<jobId>` and `input_di_<jobId>`. |
-| `qs_dm` | Generic distributed launcher. It is the easiest way to test the distributed workflow on a single machine because it launches the child `qs` jobs itself. |
-| `qs_dm_slurm` | Slurm-oriented launcher for cluster runs. |
-
-## Distributed inputs
-
-| Flag | Description |
-| ---- | ----------- |
-| `-jg` | Preferred job-grid flag. This identifies the distributed layout of the QS jobs. The value can be an inline JSON payload or a path to a JSON file. Accepted aliases are `-job_grid_json` and `-job_grid`. |
-| `-eg` | Preferred endpoint-grid flag. This maps the distributed job grid to the endpoints used to exchange neighboring updates. The value can be an inline JSON payload or a path to a JSON file. Accepted alias: `-endpoint_grid_json`. |
-| `-di_grid_json` | Destination-image grid payload. This maps the job grid to the destination-image identifiers used for neighbor halo exchange. The value can be an inline JSON payload or a path to a JSON file. |
-
-## Input format
-
-The three distributed payloads are JSON arrays that share the same row-major grid structure.
-
-- The job grid contains job identifiers.
-- The endpoint grid contains endpoint names or addresses for the corresponding jobs.
-- The destination-image grid contains the DI identifiers associated with each job.
-
-The shapes of the endpoint grid and DI grid must match the job grid.
-
-## Storage path
-
-The distributed launchers resolve their data and log directories as follows:
-
-1. If `G2S_DATA_DIR` is defined, it is used first.
-2. If `G2S_DATA_DIR` points to `<root>/data`, logs are written to `<root>/logs`.
-3. If `G2S_DATA_DIR` points to `<root>`, data is written to `<root>/data` and logs to `<root>/logs`.
-4. If `G2S_DATA_DIR` is not defined, the distributed launchers use `/scratch/<user>/G2S` when available.
-5. If `/scratch/<user>/G2S` is not available, they fall back to `/tmp/G2S`.
-
-This storage logic applies to the distributed launchers documented on this page. It is intentionally documented here rather than on the generic server page.
-
-## Runtime behavior
-
-- In `qs_dm`, the endpoint grid is generated automatically as `localhost:8130 + row_major_index`.
-- For the `qs_dm` self-test workflow, users do not need to pass `-eg`.
-- `qs_dm` launches the child `qs` jobs itself, so GNU Parallel and multiple servers are not required for a one-machine test.
-- In distributed mode, the effective seed for each job is `base_seed + row_major_position`.
-- If `-di_grid_json` is omitted, neighboring DI names fall back to `input_di_<jobId>`.
-- Neighbor exchange includes edge neighbors, corner neighbors, and diagonal neighbors.
-- Halo regions are padded internally during the run, and final outputs are cropped back to the central domain before they are written.
-- `qs_dm_slurm` generates endpoints from the Slurm allocation at runtime, so `-eg` is ignored there.
+Use distributed QuickSampling when neighbouring subdomains must exchange information during simulation. Standard [QuickSampling]({{ site.baseurl }}/algorithms/QuickSampling.html) covers local simulations that fit on a single node.
 
 ## Example workflow
 
-The example below is built around `qs_dm` because it is the easiest way to validate the distributed workflow on one machine.
+{% include simulation-intro.html task=site.data.simulations.distributed note="Build QS with <code>G2S_QS_DISTRIBUTED=1</code> and install the <code>qs_prep</code> and <code>qs_dm</code> launchers." %}
 
-<div class="tab code">
-  <button class="tablinks python" onclick="openTab(event, 'python', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Python.svg" alt="Python">
-  </button>
-  <button class="tablinks matlab" onclick="openTab(event, 'matlab', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Matlab.png" alt="Matlab">
-  </button>
-</div>
+<details class="example-code" data-section="example-workflow" markdown="1">
+<summary markdown="0">Run in Python or MATLAB</summary>
+
+{% include selector.html kind="code" %}
 
 <div class="langcontent code interface python">
 
 ```python
 #This code requires the G2S server to be running
 import time
+import json
 import numpy
 from PIL import Image
 import requests
@@ -132,12 +78,12 @@ job_data = {
 
 # register the per-job inputs
 for job_id, (ti, di) in job_data.items():
-    g2s('-a', 'qs_prep', '-id', job_id, '-ti', ti, '-di', di)
+    g2s('-a', 'qs_prep', '-id', job_id, '-ti', ti, '-di', di, '-dt', [0])
 
 # launch the distributed workflow
 submitted = g2s(
     '-a', 'qs_dm',
-    '-jg', job_grid,
+    '-jg', json.dumps(job_grid),
     '-dt', [0],
     '-k', 1.2,
     '-n', 50,
@@ -195,15 +141,15 @@ di_104=make_di(ti_104,'center');
 
 job_grid=[101,102;103,104];
 
-g2s('-a','qs_prep','-id',101,'-ti',ti_101,'-di',di_101);
-g2s('-a','qs_prep','-id',102,'-ti',ti_102,'-di',di_102);
-g2s('-a','qs_prep','-id',103,'-ti',ti_103,'-di',di_103);
-g2s('-a','qs_prep','-id',104,'-ti',ti_104,'-di',di_104);
+g2s('-a','qs_prep','-id',101,'-ti',ti_101,'-di',di_101,'-dt',0);
+g2s('-a','qs_prep','-id',102,'-ti',ti_102,'-di',di_102,'-dt',0);
+g2s('-a','qs_prep','-id',103,'-ti',ti_103,'-di',di_103,'-dt',0);
+g2s('-a','qs_prep','-id',104,'-ti',ti_104,'-di',di_104,'-dt',0);
 
 % launch the distributed workflow
 submitted=g2s('-a','qs_dm',...
                     '-jg',job_grid,...
-                    '-dt',[0],...
+                    '-dt',0,...
                     '-k',1.2,...
                     '-n',50,...
                     '-j',0.5,...
@@ -252,6 +198,58 @@ end
 ```
 
 </div>
+</details>
+
+## Launchers
+
+Distributed QS is exposed through three launcher names that are used with the `-a` flag:
+
+| Entry | Role |
+| ---- | ---- |
+| `qs_prep` | Prepare per-job TI and DI names such as `input_ti_0_<jobId>` and `input_di_<jobId>`. |
+| `qs_dm` | Generic distributed launcher. It is the easiest way to test the distributed workflow on a single machine because it launches the child `qs` jobs itself. |
+| `qs_dm_slurm` | Slurm-oriented launcher for cluster runs. |
+
+## Distributed inputs
+
+| Flag | Description |
+| ---- | ----------- |
+| `-jg` | Preferred job-grid flag. This identifies the distributed layout of the QS jobs. The value can be an inline JSON payload or a path to a JSON file. Accepted aliases are `-job_grid_json` and `-job_grid`. |
+| `-eg` | Preferred endpoint-grid flag. This maps the distributed job grid to the endpoints used to exchange neighboring updates. The value can be an inline JSON payload or a path to a JSON file. Accepted alias: `-endpoint_grid_json`. |
+| `-di_grid_json` | Destination-image grid payload. This maps the job grid to the destination-image identifiers used for neighbor halo exchange. The value can be an inline JSON payload or a path to a JSON file. |
+
+## Input format
+
+The three distributed payloads are JSON arrays that share the same row-major grid structure.
+
+- The job grid contains job identifiers.
+- The endpoint grid contains endpoint names or addresses for the corresponding jobs.
+- The destination-image grid contains the DI identifiers associated with each job.
+
+The shapes of the endpoint grid and DI grid must match the job grid.
+
+## Storage path
+
+The distributed launchers resolve their data and log directories as follows:
+
+1. If `G2S_DATA_DIR` is defined, it is used first.
+2. If `G2S_DATA_DIR` points to `<root>/data`, logs are written to `<root>/logs`.
+3. If `G2S_DATA_DIR` points to `<root>`, data is written to `<root>/data` and logs to `<root>/logs`.
+4. If `G2S_DATA_DIR` is not defined, the distributed launchers use `/scratch/<user>/G2S` when available.
+5. If `/scratch/<user>/G2S` is not available, they fall back to `/tmp/G2S`.
+
+This storage logic applies to the distributed launchers documented on this page. It is intentionally documented here rather than on the generic server page.
+
+## Runtime behavior
+
+- In `qs_dm`, the endpoint grid is generated automatically as `localhost:8130 + row_major_index`.
+- For the `qs_dm` self-test workflow, users do not need to pass `-eg`.
+- `qs_dm` launches the child `qs` jobs itself, so GNU Parallel and multiple servers are not required for a one-machine test.
+- In distributed mode, the effective seed for each job is `base_seed + row_major_position`.
+- If `-di_grid_json` is omitted, neighboring DI names fall back to `input_di_<jobId>`.
+- Neighbor exchange includes edge neighbors, corner neighbors, and diagonal neighbors.
+- Halo regions are padded internally during the run, and final outputs are cropped back to the central domain before they are written.
+- `qs_dm_slurm` generates endpoints from the Slurm allocation at runtime, so `-eg` is ignored there.
 
 ## Manual payload usage
 

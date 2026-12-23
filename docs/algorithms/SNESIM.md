@@ -1,14 +1,20 @@
 ---
-title: SNESIM
+title: "SNESIM for categorical multiple-point simulation"
+description: "Simulate categorical grids from training-image patterns with a search tree. Review multigrid parameters and run the Python or MATLAB example."
 author:
   - Mathieu Gravey
 date: 2026-04-19
 toc: true
+last_modified_at: 2026-12-23
 ---
 
 # SNESIM
 
 SNESIM is a categorical multiple-point simulation algorithm based on a search-tree representation of training-image patterns. In G2S it is exposed as a separate algorithm intended for categorical simulation problems and multi-grid workflows.
+
+## Simulate channels on multiple grid levels {#examples}
+
+{% include include_code.md id="snesim" %}
 
 ## Parameters for SNESIM
 
@@ -29,10 +35,6 @@ Schema outputs include `result["simulation"]` / `result.simulation`, `result["ti
 | `-tree-root` | Root directory used for the SNESIM tree cache. |  |
 | `-force-tree` | Force a rebuild of the tree cache instead of reusing cached trees. |  |
 | `-s` | Random seed. |  |
-
-## Examples
-
-{% include include_code.md examplePath="snesim/snesim_example" %}
 
 ## Notes
 

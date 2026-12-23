@@ -25,7 +25,7 @@ description: >- # this means to ignore newlines until "baseurl:"
   An extensible geostatistical framework connecting programming interfaces to simulation algorithms
   through a shared server.
 baseurl: "/G2S" # the subpath of your site, e.g. /blog
-url: "https://gaia-unil.github.io/" # the base hostname & protocol for your site, e.g. http://example.com
+url: "https://gaia-unil.github.io" # the base hostname & protocol for your site, e.g. http://example.com
 twitter_username: mathieuGravey
 github_username:  GAIA-UNIL
 repository: "GAIA-UNIL/G2S"
@@ -38,30 +38,40 @@ github:
 kramdown:
   parse_block_html: true
 
-whitelist:
-  - https://raw.githubusercontent.com
-
 # Build settings
-remote_theme: pages-themes/architect@v0.2.0
 plugins:
   - jekyll-seo-tag
   - jekyll-sitemap
   - jekyll-toc
   - jekyll-feed
-  - jekyll-spaceship
-  - jekyll-remote-theme
   - jekyll-redirect-from
-  - jekyll-remote-include
 
 toc:
   min_level: 2
-  max_level: 3
+  max_level: 4
 
 defaults:
   - scope:
       path: "" # empty string for all files
     values:
-      navigation: "{% include navigation.yml %}"
+      layout: default
+      seo:
+        type: WebPage
+      image:
+        path: /assets/social/g2s.png
+        alt: G2S geostatistical simulation with a training image and its result
+        width: 1200
+        height: 630
+  - scope:
+      path: "algorithms"
+    values:
+      seo:
+        type: TechArticle
+  - scope:
+      path: "installation"
+    values:
+      seo:
+        type: TechArticle
 
 google_analytics: "G-WTZCWGE9PT"
 # Exclude from processing.
@@ -83,3 +93,11 @@ google_analytics: "G-WTZCWGE9PT"
 #   - vendor/cache/
 #   - vendor/gems/
 #   - vendor/ruby/
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - sync_examples.sh
+  - sync_browser.sh
+  - vendor
+  - algorithms/example

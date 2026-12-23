@@ -1,4 +1,12 @@
-# Server autostart
+---
+title: "Start G2S automatically and run it on a cluster"
+description: "Configure a Linux service for G2S or run the server on a cluster node. Review library setup, compilation and parallel execution."
+toc: true
+last_modified_at: 2026-12-23
+---
+# G2S services and clusters
+
+## Server autostart
 
 When running the server on a workstation, sometimes an automatic reboot may be needed (e.g., update, power cut, etc). To make matters worse, we may need to login to start again the server. In addition to machine reboots, sometimes servers can crash.
 
@@ -37,7 +45,7 @@ Many solutions exist with cron, etc., but my favorite one is with systemd
 6. Once everything works flawlessly, set it to start automatically at boot with `systemctl enable G2S`
 7. Enjoy!
 
-# Cluster
+## Cluster
 
 In this section, I will give you a brief overview of how to set up G2S on a cluster. In this mode, the computation is not distributed through the cluster, but runs on a single cluster node.
 

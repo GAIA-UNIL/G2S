@@ -1,0 +1,18 @@
+{% if include.kind == 'platform' %}
+{% if include.cluster %}<div class="platform-options" markdown="0">{% endif %}
+<div class="tab" role="group" aria-label="Platform" markdown="0">
+  <button type="button" class="tablinks" data-group="os" data-value="linux" aria-label="Linux" title="Linux"><img src="{{ '/assets/images/linux.png' | relative_url }}" alt=""></button>
+  <button type="button" class="tablinks" data-group="os" data-value="macOS" aria-label="macOS" title="macOS"><img src="{{ '/assets/images/apple.png' | relative_url }}" alt=""></button>
+  <button type="button" class="tablinks" data-group="os" data-value="Windows" aria-label="Windows" title="Windows"><img src="{{ '/assets/images/Windows.png' | relative_url }}" alt=""></button>
+</div>
+{% if include.cluster %}
+  <a class="cluster-link" href="{{ '/installation/cluster.html' | relative_url }}" aria-label="Cluster setup" title="Cluster setup"><img src="{{ '/assets/images/cloudGear.svg' | relative_url }}" alt=""></a>
+</div>
+{% endif %}
+{% else %}
+<div class="tab{% if include.kind == 'code' %} code{% endif %}" role="group" aria-label="Language" markdown="0">
+  <button type="button" class="tablinks" data-group="interface" data-value="python" aria-label="Python" title="Python"><img src="{{ '/assets/images/Python.svg' | relative_url }}" alt=""></button>
+  <button type="button" class="tablinks" data-group="interface" data-value="matlab" aria-label="MATLAB" title="MATLAB"><img src="{{ '/assets/images/Matlab.png' | relative_url }}" alt=""></button>
+  {% if include.kind == 'language' %}<button type="button" class="tablinks" data-group="interface" data-value="R" aria-label="R" title="R"><img src="{{ '/assets/images/Rlogo.svg' | relative_url }}" alt=""></button>{% endif %}
+</div>
+{% endif %}

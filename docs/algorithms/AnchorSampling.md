@@ -1,23 +1,21 @@
 ---
-title: Anchor Sampling
+title: "Anchor Sampling (AS) for aligned training images"
+description: "Sample values at matching coordinates across a stack of aligned images. Learn when to choose Anchor Sampling and how to inspect the selected source images."
 author:
   - Mathieu Gravey
 date: 2026-04-19
 toc: true
 redirect_from:
   - /as
+last_modified_at: 2026-12-23
 ---
 
-# Anchor Sampling AS
+# Anchor Sampling (AS) {#anchor-sampling-as}
 
-Pronunciation note: say **AS** like the French *as* 🂡, meaning the ace of a deck, or spell it **A, S**. Please do not pronounce it like “ass”.
+Anchor Sampling chooses between training images at the same grid coordinate. Use it when the images show different realisations of the same place and the location of each value matters.
 
-Anchor Sampling (AS) is a location-anchored variant of QuickSampling. It preserves the same path-based simulation workflow, neighborhood template logic, continuous/categorical handling, multivariate support, kernels, and random or explicit simulation paths. The core conceptual change is the sampling constraint:
-
-- In QS, once a neighborhood match is found, the sampled center can come from any admissible location in the training image(s).
-- In AS, when simulating a cell at coordinate `(i,j,...)`, the sampled center value must come from that exact same coordinate across an aligned stack of training images.
-
-This makes AS suitable when you have many realizations, scenarios, priors, or historical fields defined on the same grid geometry and you want neighborhood-based selection without losing spatial anchoring.
+## Sample from aligned images {#minimal-python-example}
+{% include include_code.md id="aligned" %}
 
 ## Parameters for AS
 
@@ -60,9 +58,6 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 ## Examples
 
 The following examples assume the G2S server is running.
-
-### Minimal Python example
-{% include include_code.md examplePath="as/anchor_sampling" %}
 
 ### Larger diagnostic example in Python
 

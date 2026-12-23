@@ -1,18 +1,14 @@
 ---
-layout: page
-title: About
+title: "About the GeoStatistical Server"
+description: "Learn how G2S connects programming interfaces and geostatistical algorithms, then explore the guides, examples and source code."
+layout: default
 permalink: /about/
 ---
 
-This is the base Jekyll theme. You can find out more info about customizing your Jekyll theme, as well as basic Jekyll usage documentation at [jekyllrb.com](https://jekyllrb.com/)
+# About G2S
 
-You can find the source code for Minima at GitHub:
-[jekyll][jekyll-organization] /
-[minima](https://github.com/jekyll/minima)
+The GeoStatistical Server connects geostatistical algorithms to Python, MATLAB and R. It supports browser simulations and local or remote server workflows.
 
-You can find the source code for Jekyll at GitHub:
-[jekyll][jekyll-organization] /
-[jekyll](https://github.com/jekyll/jekyll)
-
-
-[jekyll-organization]: https://github.com/jekyll
+- [Read the overview]({{ '/briefOverview.html' | relative_url }})
+- [Explore the algorithms]({{ '/algorithms.html' | relative_url }})
+- [Visit the G2S repository](https://github.com/GAIA-UNIL/G2S)

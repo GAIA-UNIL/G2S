@@ -1,5 +1,6 @@
 ---
-title: AutoQS
+title: "Calibrate QuickSampling with AutoQS"
+description: "Explore combinations of QuickSampling parameters with AutoQS and learn when a simpler calibration map may be sufficient."
 author:
   - Mathieu Gravey
 date: 2026-04-19
@@ -7,13 +8,18 @@ toc: true
 toc-depth: 3
 redirect_from:
   - /autoqs
+last_modified_at: 2026-12-23
 ---
 
 # AutoQS
 
-> Warning:
-> in about 95% of practical cases, [QS Calibration]({{ site.baseurl }}/algorithms/QSCalibration.html) is enough.
-> AutoQS is very computationally expensive and should be reserved for extremely challenging cases.
+AutoQS evaluates combinations of QuickSampling settings. Start with a [QS calibration map]({{ site.baseurl }}/algorithms/QSCalibration.html) to explore a broad range of settings in a single simulation. Reserve AutoQS for cases that need a more expensive parameter search.
+
+## Explore parameter combinations {#examples}
+
+{% include include_code.md id="autoqs" %}
+
+For a lighter and usually sufficient alternative to AutoQS, see [QS Calibration]({{ site.baseurl }}/algorithms/QSCalibration.html).
 
 ## Parameters for AutoQS
 
@@ -41,14 +47,6 @@ Usage: `result = g2s(flag1, value1, flag2, value2, ...)`
 | `-W_CUDA` | Select visible CUDA devices by zero-based index or full GPU UUID from `nvidia-smi -L`. You can mix both forms, e.g. <code>'-W_CUDA',0,'GPU-ab112233-4455-6677-8899-aabbccddeeff'</code>. | |
 
 If `-density` is omitted, AutoQS uses a default density grid internally. If `-nl` is omitted, AutoQS builds a list of neighbor configurations from `-maxn`.
-
-## Examples
-
-AutoQS is a calibration workflow rather than a normal simulation call. The goal is to explore QS settings and inspect the calibration result returned by the interface.
-
-{% include include_code.md examplePath="auto_qs/autoQS" %}
-
-For a lighter and usually sufficient alternative to AutoQS, see [QS Calibration]({{ site.baseurl }}/algorithms/QSCalibration.html).
 
 ## Publication
 

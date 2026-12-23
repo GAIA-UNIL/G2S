@@ -1,0 +1,17 @@
+{% assign href = '/algorithms/' | append: task.guide | append: '.html#' | append: task.anchor | relative_url %}
+<article class="task"{% if task.python_only %} data-python-only{% endif %} data-method="{{ task.method }}" data-keywords="{{ task.guide }} {{ task.anchor | replace: '-', ' ' }} {{ task.kind }} {{ task.summary | escape }} {{ task.preview.input_label | escape }} Python{% unless task.python_only %} MATLAB{% endunless %}">
+  {% if task.image %}
+    <a class="task-title" href="{{ href }}">{{ task.title }}</a>
+    {% include grid-pair.html grid=task %}
+    <div class="task-actions">
+      <span class="task-label">{{ task.kind }} · {{ task.size }} × {{ task.size }}</span>
+      <a class="task-run" href="{{ task.url | relative_url | escape }}" aria-label="Run {{ task.method }} on {{ task.image }} in the browser">Run in browser →</a>
+    </div>
+  {% else %}
+    {% include grid-pair.html grid=task %}
+    <div>
+      <a class="task-title" href="{{ href }}">{{ task.title }}</a>
+      <div class="task-meta"><span class="task-method">{{ task.method }}</span> · {% if task.matlab_preview %}<span class="langcontent interface python">{{ task.kind }}</span><span class="langcontent interface matlab" hidden>{{ task.matlab_preview.kind }}</span>{% else %}{{ task.kind }}{% endif %}{% if task.python_only %} · Python only{% endif %}</div>
+    </div>
+  {% endif %}
+</article>

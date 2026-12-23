@@ -1,10 +1,14 @@
 ---
-title: Using the interfaces
+title: "Run G2S from Python, MATLAB and R"
+description: "Pass flags to a simulation, read named result fields and manage asynchronous jobs with the G2S programming interfaces."
 author:
   - Mathieu Gravey
 date: 2023-03-13
-description: Run G2S simulations from Python, MATLAB, and R and work with named simulation results.
+toc: true
 toc-depth: 2
+seo:
+  type: TechArticle
+last_modified_at: 2026-12-23
 ---
 
 
@@ -14,18 +18,7 @@ toc-depth: 2
 
 A call to **g2s** is needed to launch any computation. Each call to **g2s** is composed of parameters of G2S and of the name of the algorithm used. Flags do **NOT** have a specific order.
 
-<!--Tab Buttons-->
-<div class="tab">
-  <button class="tablinks" onclick="openTab(event, 'matlab', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Matlab.png" alt="Matlab">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'python', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Python.svg" alt="Python">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'R', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Rlogo.svg" alt="R">
-  </button>
-</div>
+{% include selector.html kind="language" %}
 
 <div class="langcontent interface python">
 
@@ -60,11 +53,11 @@ You can either write `'-flag',value` or `flag=value` or a mix of both.
 
 ## Use g2s in R {#R-lang}
 
-An R interface is available in the repository. Please refer to the installation page for the current build instructions.
+[Install the R interface]({{ '/installation/interfaces.html' | relative_url }}#R-lang) and load it with `library(G2S)`. Read the simulation from `result$simulation`.
 
 </div>
 
-## Inteface flags
+## Interface flags {#inteface-flags}
 
 | Flag          | Description                                                                                                 |
 |---------------|-------------------------------------------------------------------------------------------------------------|

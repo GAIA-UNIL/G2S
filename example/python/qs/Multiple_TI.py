@@ -1,13 +1,11 @@
 import numpy
-from PIL import Image
-import requests
-from io import BytesIO
 from g2s import g2s
 import matplotlib.pyplot as plt
 
-#ti1 contains horizontal lines and ti2 vertical lines
-ti1 = numpy.tile(numpy.sin(range(150)),(150,1))
-ti2 = ti1.transpose()
+# Use the same binary horizontal and vertical stripes as the MATLAB example.
+stripes = (numpy.sin(numpy.arange(1, 151)) > 0).astype(numpy.float32)
+ti1 = numpy.tile(stripes[:, None], (1, 150))
+ti2 = numpy.rot90(ti1).copy()
 
 # QS call using only the horizontal lines as TI
 _schema_result = g2s('-a','qs',

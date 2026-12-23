@@ -1,33 +1,19 @@
 ---
-title: Installation of the server
+title: "Install the G2S server on Linux, macOS or Windows"
+description: "Build the server with Homebrew dependencies, set it up on Windows through WSL, or compile G2S from source on Linux or macOS."
 author:
   - Mathieu Gravey
 date: 2023-03-13
 toc-depth: 3
+last_modified_at: 2026-12-23
 ---
 
 
-## Installation of the server {#installServer}
+# Installation of the server {#installServer}
 
 **For current algorithms, build from source.** The command `brew install open-geocomputing/brew/g2s` selects the [public tap](https://github.com/open-geocomputing/homebrew-brew/blob/master/Formula/g2s.rb). Its 0.98.019 server predates the 1.x interfaces, native Direct Sampling, Anchor Sampling, SNESIM and Echo Sampling. It has no `--HEAD` option. Installing the [Python client](interfaces.html) separately does not upgrade the server.
 
-<!--Tab Buttons-->
-<div class="tab">
-  <button class="tablinks linux" onclick="openTab(event, 'linux','os')">
-    <img src="{{ site.baseurl }}/assets/images/linux.png" alt="Linux">
-  </button>
-  <button class="tablinks macOS" onclick="openTab(event, 'macOS','os')">
-    <img src="{{ site.baseurl }}/assets/images/apple.png" alt="macOS">
-  </button>
-  <button class="tablinks Windows" onclick="openTab(event, 'Windows','os')">
-    <img src="{{ site.baseurl }}/assets/images/Windows.png" alt="Windows">
-  </button>
-  <a href="cluster.html">
-    <button class="tablinks">
-      <img src="{{ site.baseurl }}/assets/images/cloudGear.svg" alt="cluster">
-    </button>
-  </a>
-</div>
+{% include selector.html kind="platform" cluster=true %}
 
 <div class="langcontent os linux Windows">
 

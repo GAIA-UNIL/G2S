@@ -1,28 +1,30 @@
 ---
-title: QuickSampling
+title: "QuickSampling (QS) for multiple-point simulation"
+description: "Simulate a channel network from Strebelle, then explore conditioning, gap filling, downscaling and 3D simulation with Python and MATLAB examples."
 author:
   - Mathieu Gravey
 date: 2023-03-13
 toc: true
 redirect_from:
   - /qs
+image:
+  path: /assets/social/qs.png
+  alt: Strebelle training grid and QuickSampling result
+last_modified_at: 2026-12-23
 ---
 
-# QuickSampling QS
+# QuickSampling (QS) {#quicksampling-qs}
 
-For a lighter parameter-tuning workflow, see [QS Calibration]({{ site.baseurl }}/algorithms/QSCalibration.html).
+{% include include_code.md id="qs" %}
 
-For cluster-oriented and multi-job distributed execution, see [Distributed QuickSampling]({{ site.baseurl }}/algorithms/DistributedQuickSampling.html).
-
-For the aligned-stack, location-anchored variant of this workflow, see [Anchor Sampling]({{ site.baseurl }}/algorithms/AnchorSampling.html).
+For related workflows, see [QS Calibration]({{ site.baseurl }}/algorithms/QSCalibration.html), [Distributed QuickSampling]({{ site.baseurl }}/algorithms/DistributedQuickSampling.html) and [Anchor Sampling]({{ site.baseurl }}/algorithms/AnchorSampling.html).
 
 ## Parameters for QS
 
-Usage: `result = g2s(flag1, value1, flag2, value2, ...)`
-Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"]` / `result.indexmap`, `result["time"]` / `result.time`, `result["progress"]` / `result.progress`, and `result["job_id"]` / `result.job_id`.
+Pass flag and value pairs to `g2s`. For continuous variables, see [L1 and L2 mismatch settings](#l1-mismatch-for-continuous-variables). The [result object]({{ '/usingTheInterfaces.html' | relative_url }}#interface-output-syntax) contains the simulation, index map, time, progress and job ID.
 
-| Flag | Description | Mandatory |
-| ---- | ----------- | --------- |
+| Flag | Description | Required |
+| ---- | ----------- | :------: |
 | `-ti` | Training images (one or more images). If multivariate, the last dimension should be the same size as the number of variables, and should also match the size of the array given for the parameter dt. NaN values in the training image will be ignored. Unlike other MPS-algorithms, if there are multiple variables they will not be automatically normalized to be in the same range. | &#x2714; |
 | `-di` | Destination image (one image, aka simulation grid). The size of di will be the size of the simulation grid. di can be identical as ti for gap-filing. NaN values will be simulated. Non-NaN values will be considered as conditioning data. | &#x2714; |
 | `-dt` | Data type. 0 &rarr; continuous and 1 &rarr; categorical. <red>This is where the number of variables is defined.</red> Provide a list containing zeros or ones representing the data type of each variable. | &#x2714; |
@@ -34,11 +36,12 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-s` | Random seed value. | |
 | `-W_GPU` | Use integrated GPU if available. | |
 | `-W_CUDA` | Select visible CUDA devices by zero-based index or full GPU UUID from `nvidia-smi -L`. You can mix both forms, e.g. <code>'-W_CUDA',0,'GPU-ab112233-4455-6677-8899-aabbccddeeff'</code>. | |
+{:.parameter-table}
 
 ### Advanced parameters
 
-| Flag | Description | Mandatory |
-| ---- | ----------- | --------- |
+| Flag | Description | Required |
+| ---- | ----------- | :------: |
 | `-ii` | Array that specifies for each pixel which training image to sample from. Default: all training images are searched for the best match. | |
 | `-kii` | Array that specifies for each pixel which kernel to use. Useful if you want different weight fields when simulating different parts of the di, or if you want certain covariables to only influence parts of your di (e.g. you want a surface variable to only influence the simulation of the top subsurface layer). Usage: provide a list of full kernels in -ki, and only a single image for -kii to specify which full kernel to use at which pixel.  | |
 | `-ni` | Array that specifies for each pixel which the number of neighbors. | |
@@ -53,87 +56,31 @@ Schema outputs: `result["simulation"]` / `result.simulation`, `result["indexmap"
 | `-f` | f=1/k equivalent to f of DS with a threshold to 0. | |
 | `-nV` | No Verbatim, i.e. prohibits neighbors in the training image to be neighbors in the simulation. (experimental). | |
 | `--forceSimulation` | Restimulate a value even if already existing. | |
-| `-cn` / `-cnorm` | Mismatch used for continuous variables, with the same flag as AS and DS: 2 &rarr; squared difference, L2 (default); 1 &rarr; absolute difference, L1, computed as a truncated cosine expansion (see [L1 mismatch](#l1-mismatch-for-continuous-variables)). One value for all continuous variables or one value per continuous variable (e.g., <code>'-cn',2,1</code>). QS accepts only 1 and 2. | |
-| `-l1k` | Number of harmonics K &ge; 1 of the L1 expansion, default 3. See [L1 mismatch](#l1-mismatch-for-continuous-variables) for the accuracy and the cost. One value or one per continuous variable. | |
-| `-l1w` | Weights of the harmonics of the L1 expansion: `minimax` (default) or `fourier`. One value or one per continuous variable. | |
-| `-l1r` | Range `min:max` that the L1 expansion maps to [0, 1], or `auto` (default). One value or one per continuous variable. | |
-| `-l1refine` | Optional [direct L1 rescoring](#refining-candidates-with-direct-l1) in CPU QS. Accepts `off` (default), a positive integer or `adaptive`. | |
+{:.parameter-table}
 
 ### L1 mismatch for continuous variables
 
-By default QS compares continuous values with the squared difference (L2). With `-cn 1` a continuous variable is compared with the absolute difference (L1), which penalizes large differences less and is therefore less sensitive to outliers. L2 stays the default and its results are unchanged.
+QS uses squared differences (L2) by default. Choose `-cn 1` for absolute differences (L1), which give outliers less influence. [Compare L1 and L2 on Stone](#unconditional-simulation-with-the-l1-mismatch).
+{: #how-it-works}
 
-#### Parameters
+| Flag | Default | Effect |
+| ---- | ------- | ------ |
+| `-cn` / `-cnorm` | `2` | Select `1` for L1 or `2` for L2. |
+| `-l1k` | `3` | <span id="approximation-error-and-cost">Set the number of harmonics (integer ≥ 1). More harmonics improve the L1 approximation at greater cost.</span> |
+| `-l1w` | `minimax` | Choose `minimax` or `fourier` weights. |
+| `-l1r` | `auto` | Use the range of the training and conditioning data or set `min:max`. |
+| `-l1refine` | `off` | Rescore candidates with direct L1 on the CPU. Set a positive shortlist size or use `adaptive`. |
+{: #parameters}
 
-| Flag | Values | Default | Effect |
-| ---- | ------ | ------- | ------ |
-| `-cn` / `-cnorm` | `1` or `2` | `2` | Selects L1 or L2. Same flag as AS and DS, but QS accepts only 1 and 2. |
-| `-l1k` | integer K &ge; 1 | `3` | Number of harmonics: accuracy against cost, see the table below. No upper limit; a warning is recorded above 10. |
-| `-l1w` | `minimax`, `fourier` | `minimax` | Weights of the harmonics. Both never exceed the true L1 and are exact for identical values. `minimax` is fitted to L1 and selects candidates closer to those of the exact L1; `fourier` uses the series coefficients and needs no fit. |
-| `-l1r` | `auto`, `min:max` | `auto` | Range mapped to [0, 1]. `auto` takes the minimum and maximum over the training images and the conditioning data. Both bounds can be negative (`-2.5:4`). |
+The first four flags accept one value for all continuous variables or one per continuous variable in `-dt` order. Skip categorical variables.
+{: #consequences-to-keep-in-mind}
 
-Each flag takes one value for all continuous variables, or one value per continuous variable in the order of `-dt`. Categorical variables are skipped and take no value: with `-dt 1,0,0`, `'-cn',2,1` sets L2 for the second variable and L1 for the third.
-
-#### How it works
-
-QS needs a mismatch that can be written as a sum of cross-correlations. For L2 this is exact (T&sup2;, &minus;2TS, S&sup2;). For L1, values are first mapped to [0, 1] with the range given by `-l1r`, so that a difference d lies in [&minus;1, 1], where
-
-|d| = (4/&pi;&sup2;) &sum;<sub>m&ge;0</sub> (1 &minus; cos((2m+1)&pi;d)) / (2m+1)&sup2;
-
-and each cosine separates into cos(k&pi;T)cos(k&pi;S) + sin(k&pi;T)sin(k&pi;S). QS keeps the first K harmonics (`-l1k`), which adds a cosine and a sine channel per harmonic to the same decomposition as L2 and the categorical variables. Kernel weights, missing values in the training image, multiple training images and multivariate simulations therefore work as with L2.
-
-#### Refining candidates with direct L1
-
-The single `-l1refine` setting applies to the whole query. It leaves the sampling parameter `-k` unchanged. With `-k 1.2`, for example, QS can draw either of the first two ranked candidates.
-
-- `-cn 1` or `-cn 1 -l1refine off` keeps the original cosine ranking.
-- `-cn 1 -l1k 2 -l1refine 8` computes four FFT channels per variable and evaluates the eight leading positions per eligible training image by direct weighted absolute differences. It can miss a better position outside this shortlist. The width increases to at least the local rounded-up k.
-- `-cn 1 -l1refine adaptive` starts with eight positions per image, again keeping at least the rounded-up k. QS then checks every other position where the lower bound could beat or tie the current last retained score. As better positions enter the selection, that threshold decreases. In the worst case every valid position needs checking.
-
-Both modes use the original training-image offsets and kernel, skip missing query values, respect candidate exclusions, and clamp both values to the range used by the expansion. Output values remain unchanged by clamping. Ties in direct scores use seeded tie-breaking. Use complete non-circular training images, continuous L1 variables only and finite non-negative weights on included lags. GPU and augmented-dimension searches are unsupported.
-
-Adaptive pruning is exact in real arithmetic for valid lower bounds. The implementation compensates for possible overshoot between fit points using a curvature bound and adds a safety margin for single-precision FFT roundoff. This margin is empirical. For an exhaustive cross-check on a small image, set the shortlist width at least as large as the padded FFT grid.
-
-Run `make -C test/qs_l1` for comparisons with brute force and `make -C test/qs_l1 replay` for the CPU query driver. Its input format is described in `test/qs_l1/replay.cpp`. After building QS, run `python3 test/qs_l1/check_cli.py` with NumPy installed to compare adaptive and exhaustive simulations and index maps in 2D and 3D.
-
-#### Approximation error and cost
-
-The truncation is an approximation of L1. The errors below are for one pair of values, as a fraction of the range. The cost is for one continuous variable.
-
-| K | `fourier` max error | `fourier` RMS error | `minimax` max error | `minimax` RMS error | FFT channels | Simulation time vs L2 |
-| -: | -: | -: | -: | -: | -: | -: |
-| L2 | exact | exact | exact | exact | 2 | &times;1 |
-| 1 | 0.189 | 0.101 | 0.121 | 0.074 | 2 | &times;1.0 |
-| 2 | 0.099 | 0.052 | 0.055 | 0.033 | 4 | &times;1.5 |
-| 3 (default) | 0.067 | 0.034 | 0.035 | 0.021 | 6 | &times;2.0 |
-| 5 | 0.040 | 0.021 | 0.020 | 0.012 | 10 | &times;3.0 |
-| 10 | 0.020 | 0.010 | 0.009 | 0.006 | 20 | &times;5.3 |
-
-- The maximum error is over all differences in [&minus;1, 1], the RMS error is for differences uniformly spread over that interval.
-- FFT channels is the number of forward FFTs per simulated node, and also the number of transformed copies of each training image kept in memory. The time does not grow as fast as the channel count because the inverse FFT and the candidate selection are shared.
-- The times were measured on one configuration (stone training image 200&times;200, simulation 500&times;500, `-k 1.2 -n 50`, 6 threads, Apple M1 Pro). Expect the ratios to vary with the image sizes and the hardware.
-- With `fourier` weights the maximum error is only reached for values at opposite ends of the range. Near zero the truncated expansion is quadratic: it behaves like L2 for differences smaller than about 1/(4K) of the range, and like L1 beyond.
-- The `minimax` weights are those with the smallest maximum error when the constant of the expansion is 1/2; the constant is then lowered so that identical values have a mismatch of exactly zero, which doubles that maximum error (the values of the table) without changing the ranking of the candidates on a complete training image.
-
-#### Consequences to keep in mind
-
-- **A realization differs from the L2 one.** With the same seed, L1 and L2 select different candidates. The statistics stay close; individual pixels do not.
-- **Units.** The L1 mismatch is in the units of the variable, as |T &minus; S|, where L2 is in squared units. In a multivariate simulation that mixes L1 and L2 variables, the kernel weights therefore balance the variables differently than with L2 everywhere: rescale the kernels or the variables accordingly.
-- **Range.** With `auto`, nothing lies outside the range, because simulated values are copies of training values. With an explicit range, values outside it are clamped for the comparison only (the simulated values are not modified). Keep the range as tight as the data: a range much wider than the data wastes harmonics, since the errors of the table are fractions of the range.
-- **Same mismatch across runs.** With `auto`, each run computes the range from its own inputs. When several runs must share exactly the same mismatch (e.g., distributed QS), set the range explicitly.
-- **Memory.** Each L1 variable keeps 2K transformed copies of each training image instead of 2.
-- **Log.** The settings used are written to the job log for each L1 variable (`variable 0 : L1 mismatch, 3 harmonic(s), minimax weights, range [0, 255]`).
-
-#### Related changes
-
-- **Negative values on the command line.** For every algorithm, a token that starts with `-` followed by a digit or a dot is read as a value of the previous flag, not as a new flag (`-l1r -2.5:4`, `-5`, `-.5`). No flag name starts with a digit or a dot.
-- **Reported error with categorical variables.** The part of the mismatch that is the same for every candidate is now read from the right column when a continuous variable follows a categorical one. This changes the reported error of such runs, not which candidate is selected when the training image is complete. Continuous-only L2 runs are unchanged.
-- **Several categorical variables.** Each categorical variable now uses its own list of categories when the training image is prepared; before, the list of the first categorical variable was used for all of them.
-- **Legacy `ds-l`.** It accepts the same four flags. When every variable uses L1, `-th` is the mean absolute difference as a fraction of the range and is not squared; see [DirectSampling](DirectSampling.md).
+Refinement applies to the whole simulation. It requires L1 for all variables, complete non-circular training images and finite non-negative weights. It does not support `-adsim`.
+{: #refining-candidates-with-direct-l1}
 
 ### Deterministic transformed search patterns
 
-Native QS can locally transform the search pattern before the candidate search begins. This changes the neighborhood geometry used for matching, but it never transforms the training image itself. The transformed offsets are fixed for the simulated node and reused during the full training-image candidate scan.
+QS rotates and scales the search pattern at each node and keeps it fixed throughout the candidate scan. For random variation around the mapped angles and scales, see [Direct Sampling transforms]({{ '/algorithms/DirectSampling.html' | relative_url }}#transforms).
 
 Transforms are deterministic and are associated with each simulated node through optional maps:
 
@@ -154,68 +101,64 @@ This feature is CPU-only and is compatible with vector simulation and full simul
 
 
 
-## Examples
-Below are schema-output QS examples. For these examples the G2S server should be installed and running, either on your own machine or remotely. A Google Colab notebook with more examples and an automatic installation of G2S can be found [here](https://github.com/GAIA-UNIL/Short-course-MPS/blob/main/MPS_SC_with_QS_Online.ipynb).
+## Simulation examples {#examples}
 
-Current examples are grouped under `example/python/qs/` and `example/matlab/qs/`, including schema-output conversions of the old flat examples and transform diagnostics. Older positional-output versions remain under `legacy_example/` and pass `-legacy_output` directly.
+Start with an empty grid, condition a simulation on observations or change the scale and orientation of the simulated patterns. The scripts use a local or remote G2S server. The [Google Colab notebook](https://github.com/GAIA-UNIL/Short-course-MPS/blob/main/MPS_SC_with_QS_Online.ipynb) includes automatic installation and more simulations.
 
 ### Unconditional simulation
-{% include include_code.md examplePath="qs/unconditionalSimulation" %}
+{% include include_code.md id="unconditional" %}
 
 ### Unconditional simulation with the L1 mismatch
-The same simulation with L2, with L1 and its default settings, and with L1 and explicit settings.
-{% include include_code.md examplePath="qs/unconditionalSimulationL1" %}
+{% include include_code.md id="l1" %}
 
 ### Conditional simulation
-{% include include_code.md examplePath="qs/conditionalSimulation" %}
+{% include include_code.md id="conditional" %}
 
 ### Simulation with multiple Training Images
-{% include include_code.md examplePath="qs/Multiple_TI" %}
+{% include include_code.md id="multiple" %}
 
 ### Multivariate simulation
-{% include include_code.md examplePath="qs/multivariateSimulation" %}
+{% include include_code.md id="multivariate" %}
 
 ### Gap filling
-{% include include_code.md examplePath="qs/gapFilling" %}
+{% include include_code.md id="gap" %}
 
 ### Downscaling
-{% include include_code.md examplePath="qs/downscaling" %}
+{% include include_code.md id="downscale" %}
 
-### 3D simulation
-{% include include_code.md examplePath="qs/3D" %}
+<h3 id="3d-simulation">3D simulation with Damier and Fold</h3>
+
+{% include include_code.md id="three_d" %}
 
 ### 2D rotation map
-This example runs a 500x500 Strebelle simulation with `-j 1.0001`, uploads the transform map through the Python interface, compares the transformed result to a same-seed baseline, and saves a local comparison figure.
+{% include include_code.md id="rotate" %}
 
-{% include include_code.md examplePath="qs/qs_rotation_2d" pythonOnly=true %}
+### 2D scale map
+{% include include_code.md id="scale" %}
+
+### 3D quaternion rotation map
+{% include include_code.md id="quaternion" %}
+
+### 3D scale map
+{% include include_code.md id="scale_3d" %}
+
+### 2D scale and rotation maps
+{% include include_code.md id="scale_rotate" %}
+
+## Diagnostics and job handling
 
 ### 2D constant rotation equivalence check
 This diagnostic compares a constant `+pi/2` rotation map with simulations using clockwise and counter-clockwise rotated training images. Exact pixel equality is not expected because the TI candidate order changes when the TI array is rotated, but structures should visibly turn and the closer comparison identifies the effective rotation sign convention.
 
-{% include include_code.md examplePath="qs/qs_rotation_equivalence_2d" pythonOnly=true %}
+{% include include_code.md id="rotation_check" %}
 
-### 2D scale map
-This example runs a 500x500 Strebelle simulation with `-j 1.0001`, uploads the transform map through the Python interface, compares the transformed result to a same-seed baseline, and saves a local comparison figure.
-
-{% include include_code.md examplePath="qs/qs_scale_2d" pythonOnly=true %}
-
-### 3D quaternion rotation map
-{% include include_code.md examplePath="qs/qs_quaternion_rotation_3d" pythonOnly=true %}
-
-### 2D scale and rotation maps
-This example runs a 500x500 Strebelle simulation with `-j 1.0001`, uploads the transform maps through the Python interface, compares the transformed result to a same-seed baseline, and saves a local comparison figure.
-
-{% include include_code.md examplePath="qs/qs_scale_rotation_2d" pythonOnly=true %}
-
-### Asynchronous mode 
-{% include include_code.md examplePath="qs/async_status" %}
+### Asynchronous mode
+{% include include_code.md id="async" %}
 
 ### Minimal schema output
-This minimal example shows the fields returned by the schema output (`simulation`, `indexmap`, `job_id`, `time`).
+{% include include_code.md id="fields" %}
 
-{% include include_code.md examplePath="qs/unconditional" %}
-
-The same folder also contains examples for calibration maps, auto-save, and pixel-address index decoding.
+The `example/python/qs/` and `example/matlab/qs/` folders also include scripts for calibration maps, auto-save and pixel-address index decoding. Older scripts in `legacy_example/` use `-legacy_output` for positional results.
 
 ## Publication
 
@@ -251,7 +194,7 @@ for i in range(numberOfSimulation):
 By using the G2S submission queue, it's possible to remove most of the overhead. This is the most versatile solution and it is recommended over the first solution, especially in case the computations are run on another machine. Furthermore, in this solution the parameters can be changed for each realization.
 
 ```python
-ds=numpy.empty((numberOfSimulation,), dtype='long');
+ids=numpy.empty((numberOfSimulation,), dtype='long');
 for i in range(numberOfSimulation):
   submitted=g2s('-sa',computationServer,'-a','qs','-ti',ti,'-di',numpy.zeros((250,250))*numpy.nan,'-dt',numpy.ones((1,)),'-k',1.2,'-n',50,'-j',0.5,'-s',100+i,'-submitOnly');
   ids[i]=submitted["job_id"];
@@ -279,7 +222,7 @@ Although QS tends to reduce issues related to non-stationarity, it won't remove 
 
 The first solution for doing a simulation by segment is to add a secondary variable with the information of non-stationarity. In this case the setting of the algorithm has to be identical for both training images.
 
-```python
+```matlab
 ti1=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/bangladesh.tiff');
 ti2=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/strebelle.tiff');
 
@@ -292,7 +235,8 @@ ti2_bis=cat(3,ti2,ones(size(ti2)));
 localKernel=cat(3,kernel,padarray(15,25*[1,1]));
 % localKernel=cat(3,kernel,kernel);
 
-sim=g2s('-a','qs','-ti',ti1_bis,ti2_bis,'-di',cat(3,nan(size(tiSelection)),tiSelection),'-dt',[0,1],'-n',50,'-k',1.5,'-j',0.5,'-ki',localKernel);
+result = g2s('-a','qs','-ti',ti1_bis,ti2_bis,'-di',cat(3,nan(size(tiSelection)),tiSelection),'-dt',[0,1],'-n',50,'-k',1.5,'-j',0.5,'-ki',localKernel);
+sim = result.simulation;
 imshow(medfilt2(sim(:,:,1)))
 drawnow;
 pause(5)
@@ -301,7 +245,7 @@ pause(5)
 #### Using training image indices
 The second solution for doing a simulation by segment is to use a training image index map. This requires that each training image represents a stationary subdomain. Also in this case the setting of the algorithm needs to be identical between training images.
 
-```python
+```matlab
 
 ti1=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/bangladesh.tiff');
 ti2=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/strebelle.tiff');
@@ -309,7 +253,8 @@ ti2=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/maste
 dt=[0];
 N=300;
 
-sim=g2s('-a','qs','-ti',ti1,ti2,'-di',nan(size(tiSelection)),'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-ii',tiSelection);
+result = g2s('-a','qs','-ti',ti1,ti2,'-di',nan(size(tiSelection)),'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-ii',tiSelection);
+sim = result.simulation;
 imshow(medfilt2(sim))
 pause(5)
 ```
@@ -322,7 +267,7 @@ TODO!!
 #### Simulating each subdomain sequentially
 The last solution for doing a simulation by segment is to do simulations per subdomain. This allows for changing the settings between each subdomain. However each subdomain is simulated sequentially and therefore can be at the origin of some artifacts, regarding the order of simulations.
 
-```python
+```matlab
 ti1=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/bangladesh.tiff');
 ti2=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/strebelle.tiff');
 
@@ -334,8 +279,10 @@ p1=path;
 p1(tiSelection==0)=-inf;
 p2=path;
 p2(tiSelection==1)=-inf;
-sim=g2s('-a','qs','-ti',ti1,'-di',nan(size(tiSelection)),'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-sp',p1);
-sim=g2s('-a','qs','-ti',ti2,'-di',sim,'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-sp',p2);
+result = g2s('-a','qs','-ti',ti1,'-di',nan(size(tiSelection)),'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-sp',p1);
+sim = result.simulation;
+result = g2s('-a','qs','-ti',ti2,'-di',sim,'-dt',dt,'-n',50,'-k',1.5,'-j',0.5,'-ki',kernel,'-sp',p2);
+sim = result.simulation;
 imshow(medfilt2(sim))
 pause(5)
 ```

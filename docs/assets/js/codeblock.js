@@ -1,16 +1,11 @@
-document.addEventListener('DOMContentLoaded', function() {
-  var codeBlocks = document.querySelectorAll('pre.highlight');
+import { bindCopy } from "../../browser/copy.js";
 
-  codeBlocks.forEach(function (codeBlock) {
-    var copyButton = document.createElement('span');
-    copyButton.classList.add("material-symbols-outlined","copy");
-    copyButton.innerText = 'content_copy';
-
-    codeBlock.parentElement.prepend(copyButton);
-
-    copyButton.addEventListener('click', function () {
-      var code = codeBlock.querySelector('code').innerText.trim();
-      window.navigator.clipboard.writeText(code);
-    });
-  });
+document.querySelectorAll(".reading pre.highlight").forEach((pre) => {
+  const code = pre.querySelector("code");
+  if (!code) return;
+  pre.classList.toggle("single-line", !code.textContent.trim().includes("\n"));
+  const button = document.createElement("button");
+  button.type = "button";
+  bindCopy(button, code);
+  pre.parentElement.prepend(button);
 });

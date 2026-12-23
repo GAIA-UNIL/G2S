@@ -1,0 +1,43 @@
+---
+layout: null
+permalink: /llms.txt
+sitemap: false
+---
+# G2S — The GeoStatistical Server
+
+> G2S simulates spatial patterns from training images. Use a G2S server from Python, MATLAB or R, or try QuickSampling (QS) and Echo Sampling (ES) locally in a web browser.
+
+Since G2S 1.0, a call normally returns a single result object. Read the simulation with `result["simulation"]` in Python, `result.simulation` in MATLAB or `result$simulation` in R. Use `-legacy_output` for older scripts expecting positional results.
+
+Use the native server for the full set of algorithms. Browser examples use two-dimensional, single-variable grids. A Python or MATLAB connection to the browser requires a compatible client. Browser ES requires experimental client support.
+
+## Get started
+
+{% assign starts = "/briefOverview.html /examples.html /browser/ /installation.html /installation/server.html /installation/interfaces.html /runTheServer.html /usingTheInterfaces.html /migration-1.0.html" | split: " " -%}
+{% for path in starts -%}
+{% assign guide = site.pages | where: "url", path | first -%}
+- [{{ guide.title }}]({{ guide.markdown_url | default: guide.url | absolute_url }})
+{% endfor %}
+## Simulation examples
+
+{% for entry in site.data.simulations -%}
+{% assign task = entry[1] -%}
+{% if task.llms and task.guide_only != true -%}
+- [{{ task.title }} ({{ task.method }})]({{ "/algorithms/" | append: task.guide | append: ".html#" | append: task.anchor | absolute_url }})
+{% endif -%}
+{% endfor %}
+## Algorithms and reference
+
+{% assign guides = site.pages | sort: "url" -%}
+{% for guide in guides -%}
+{% if guide.url == "/algorithms.html" or guide.url contains "/algorithms/" and guide.path contains ".md" -%}
+- [{{ guide.title }}]({{ guide.markdown_url | default: guide.url | absolute_url }})
+{% endif -%}
+{% endfor %}
+## Optional
+
+{% assign extras = "/installation/cluster.html /resources.html /about/" | split: " " -%}
+{% for path in extras -%}
+{% assign guide = site.pages | where: "url", path | first -%}
+- [{{ guide.title }}]({{ guide.markdown_url | default: guide.url | absolute_url }})
+{% endfor -%}

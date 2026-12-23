@@ -25,9 +25,16 @@ camproj('perspective')
 axis equal
 title('TI variable 2');
 
+% Favour nearby cells and reduce the weight of categorical mismatches
+% relative to squared differences in the continuous variable.
+[dy,dx,dz] = ndgrid(-9:9,-9:9,-5:5);
+w = exp(-0.8 .* sqrt(dx.^2 + dy.^2 + dz.^2));
+kernel = cat(4,w,0.025.*w);
+
 % QS call using G2S
 tic
-schemaResult = g2s('-a','qs','-ti',ti,'-di',nan(80,50,10,2),'-dt',[0,1],'-k',1.2,'-n',{20 10},'-j',0.5);
+schemaResult = g2s('-a','qs','-ti',ti,'-di',nan(80,50,10,2),'-dt',[0,1], ...
+    '-k',1.2,'-n',{20 10},'-j',4,'-s',1927,'-ki',kernel);
 simulation = schemaResult.simulation;
 toc
 

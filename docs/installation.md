@@ -1,11 +1,15 @@
 ---
-title: Installation
+title: "Install G2S and choose an interface"
+description: "Choose the G2S components for a local or remote simulation, then set up the server and your preferred programming interface."
 author:
   - Mathieu Gravey
 date: 2023-03-13
-description: Install the G2S geostatistical server and its Python, MATLAB, or R interface.
 toc-depth: 2
 ---
+
+# Installation
+
+[Try a browser simulation]({{ site.baseurl }}/browser/) to explore Echo Sampling or QuickSampling without installing software.
 
 To use the GeoStatistical Server (G2S), you need to install both the G2S server and an interface that matches your preferred programming language. The server handles the core functionality and computations, while the interface enables communication between your code and the server. Follow the steps below to install both components:
 

@@ -1,9 +1,11 @@
 ---
-title: QS Calibration
+title: "Choose QuickSampling parameters with a calibration map"
+description: "Vary neighbourhood size and candidate count across one simulation to see which QuickSampling settings preserve the patterns in Stone."
 author:
   - Mathieu Gravey
 date: 2026-04-19
 toc: true
+last_modified_at: 2026-12-23
 ---
 
 # QS Calibration
@@ -26,6 +28,6 @@ The idea is to sample the parameter space non-linearly:
 - for `k`, an exponential progression is often more informative than a linear one
 - in 3D, the same idea generally suggests a cubic progression for `n`
 
-## Examples
+## Create a calibration map {#examples}
 
-{% include include_code.md examplePath="qs/qsCalibrationMap" %}
+{% include include_code.md id="calibration" %}

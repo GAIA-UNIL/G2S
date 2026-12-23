@@ -39,7 +39,8 @@ function assertArrayDescriptor(data, descriptor) {
     throw new TypeError("At least one variable type is required");
   }
   const elementCount = descriptor.shape.reduce((count, value) => {
-    if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError("Array dimensions must be positive integers");
+    if (!Number.isSafeInteger(value) || value <= 0)
+      throw new RangeError("Array dimensions must be positive integers");
     return count * value;
   }, descriptor.variableTypes.length);
   if (elementCount !== data.length) {
@@ -83,38 +84,48 @@ export class G2SJob {
       name,
       data,
       shape: [...descriptor.shape],
-      variableTypes: descriptor.variableTypes.map((type) => type === "categorical" || type === 1 ? 1 : 0),
+      variableTypes: descriptor.variableTypes.map((type) => (type === "categorical" || type === 1 ? 1 : 0)),
     });
     return this;
   }
 
   configure(algorithm, options = {}) {
     if (this.activeRun) throw new Error("Cannot configure a running job");
-    if (String(algorithm).toLowerCase() !== "qs" && String(algorithm).toLowerCase() !== "quicksampling") {
-      throw new RangeError("The browser build currently supports only QS");
+    if (
+      algorithm !== "es" &&
+      String(algorithm).toLowerCase() !== "qs" &&
+      String(algorithm).toLowerCase() !== "quicksampling"
+    ) {
+      throw new RangeError("Select QS or ES");
     }
-    this.algorithm = "qs";
+    this.algorithm = algorithm === "es" ? "es" : "qs";
     this.options = { ...options };
     return this;
   }
 
   onProgress(handler) {
-    if (handler !== null && typeof handler !== "function") throw new TypeError("Progress handler must be a function");
+    if (handler !== null && typeof handler !== "function")
+      throw new TypeError("Progress handler must be a function");
     this.progressHandler = handler;
     return this;
   }
 
   async run() {
-    if (!this.algorithm) throw new Error("Call configure('qs', options) before run()");
-    if (!this.arrays.some((array) => array.name === "trainingImage")) throw new Error("At least one trainingImage is required");
-    if (!this.arrays.some((array) => array.name === "destination")) throw new Error("A destination array is required");
+    if (!this.algorithm) throw new Error("Select a simulation algorithm before running");
+    if (!this.arrays.some((array) => array.name === "trainingImage"))
+      throw new Error("At least one trainingImage is required");
+    if (!this.arrays.some((array) => array.name === "destination"))
+      throw new Error("A destination array is required");
     if (this.activeRun) throw new Error("This job is already running");
 
     const request = {
       algorithm: this.algorithm,
       options: this.engine.withEffectiveThreads(this.options),
       arrays: this.arrays.map(({ name, data, shape, variableTypes }) => ({
-        name, shape, variableTypes, buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+        name,
+        shape,
+        variableTypes,
+        buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
       })),
     };
     this.activeRun = this.engine.run(request, this.progressHandler);
@@ -147,15 +158,20 @@ export class G2SEngine {
     return engine;
   }
 
-  createJob() { return new G2SJob(this); }
+  createJob() {
+    return new G2SJob(this);
+  }
 
   get maximumThreads() {
     const hardwareThreads = positiveInteger(globalThis.navigator?.hardwareConcurrency, 1);
-    return Math.max(1, Math.min(
-      this.requestedMaximumThreads,
-      hardwareThreads,
-      positiveInteger(this.workerCapabilities.threadPoolSize),
-    ));
+    return Math.max(
+      1,
+      Math.min(
+        this.requestedMaximumThreads,
+        hardwareThreads,
+        positiveInteger(this.workerCapabilities.threadPoolSize),
+      ),
+    );
   }
 
   setMaxThreads(value) {
@@ -176,7 +192,7 @@ export class G2SEngine {
 
   ensureWorker() {
     if (this.worker) return Promise.resolve();
-    this.worker = new Worker(this.workerUrl, { type: "module", name: "g2s-qs" });
+    this.worker = new Worker(this.workerUrl, { type: "module", name: "g2s-simulation" });
     return new Promise((resolve, reject) => {
       this.workerReadyReject = reject;
       const ready = (event) => {
@@ -195,10 +211,20 @@ export class G2SEngine {
         }
       };
       this.worker.addEventListener("message", ready);
-      this.worker.addEventListener("error", (event) => {
-        this.workerReadyReject = null;
-        reject(event.error || new Error(event.message));
-      }, { once: true });
+      this.worker.addEventListener(
+        "error",
+        (event) => {
+          this.workerReadyReject = null;
+          const error = event.error || new Error(event.message);
+          const running = this.pending;
+          this.pending = null;
+          this.worker?.terminate();
+          this.worker = null;
+          if (running) running.reject(error);
+          else reject(error);
+        },
+        { once: true },
+      );
     });
   }
 
@@ -222,8 +248,12 @@ export class G2SEngine {
         if (event.data?.type === "result") {
           const arrays = event.data.arrays.map((array) => ({
             ...array,
-            data: array.encoding === "uint32" ? new Uint32Array(array.buffer) :
-              array.encoding === "int32" ? new Int32Array(array.buffer) : new Float32Array(array.buffer),
+            data:
+              array.encoding === "uint32"
+                ? new Uint32Array(array.buffer)
+                : array.encoding === "int32"
+                  ? new Int32Array(array.buffer)
+                  : new Float32Array(array.buffer),
           }));
           this.pending = null;
           resolve(new G2SResult(arrays, event.data.durationMs, event.data.metadata));
@@ -252,7 +282,9 @@ export class G2SEngine {
     }
   }
 
-  dispose() { this.cancel(); }
+  dispose() {
+    this.cancel();
+  }
 }
 
 export const G2S = Object.freeze({ create: (options) => G2SEngine.create(options) });

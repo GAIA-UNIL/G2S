@@ -1,0 +1,53 @@
+{% assign grid = include.grid %}
+{% if grid.matlab_preview %}
+  {% assign variants = 'python matlab' | split: ' ' %}
+{% else %}
+  {% assign variants = 'shared' | split: ' ' %}
+{% endif %}
+{% for variant in variants %}
+{% if variant == 'matlab' %}{% assign view = grid.matlab_preview %}{% else %}{% assign view = grid.preview %}{% endif %}
+{% if grid.image %}
+  {% assign pixels = grid.size %}
+  {% assign input = '/browser/assets/' | append: grid.image | append: '.png' %}
+  {% assign result = '/assets/images/' | append: grid.result %}
+  {% assign input_label = grid.image | append: ' training image' %}
+  {% assign result_label = grid.method | append: ' simulation with seed ' | append: grid.seed %}
+{% else %}
+  {% assign pixels = nil %}
+  {% assign input = view.input %}
+  {% assign result = view.result %}
+  {% assign input_label = view.input_label %}
+  {% assign result_label = view.result_label %}
+{% endif %}
+{% if include.run %}
+<a class="pair" href="{{ grid.url | relative_url | escape }}" aria-label="Run {{ grid.method }} on {{ grid.image }}" markdown="0">
+{% else %}
+<a class="pair{% if view %} compact-pair{% endif %}{% if view.thumbnail_labels %} labelled-trio{% endif %}{% if grid.matlab_preview %} langcontent interface {{ variant }}{% endif %}"
+   {% if variant == 'matlab' %}hidden{% endif %} href="{{ result | relative_url }}" data-compare="{{ grid.title | escape }}"
+   {% if view.volume %}id="{{ grid.anchor }}{% if grid.matlab_preview %}-{{ variant }}{% endif %}-3d" data-volume
+   {% if view.volume.continuous_range %}data-range="{{ view.volume.continuous_range | join: ',' }}"{% endif %}
+   {% if view.volume.camera %}data-camera="{{ view.volume.camera | join: ',' }}"{% endif %}{% endif %}
+   aria-label="{% if view.volume %}Explore in 3D{% else %}Enlarge comparison{% endif %} for {{ grid.title | escape }}" markdown="0">
+{% endif %}
+  <span{% if view.second %} class="two-inputs"{% endif %}>
+    {% include grid-image.html path=input label=input_label pixels=pixels shape=view.volume.input continuous=view.volume.continuous_range %}
+    {% if view.second %}{% include grid-image.html path=view.second label=view.second_label %}{% endif %}
+    {% if grid.image %}{{ grid.image }} input{% endif %}
+    {% if view.thumbnail_labels %}{{ view.thumbnail_labels[0] | escape }}{% endif %}
+  </span>
+  <svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true"><path d="M1 9h23m-8-8 8 8-8 8" stroke="currentColor" fill="none" stroke-width="2"/></svg>
+  {% if view.thumbnail_labels %}
+  <span>
+    {% include grid-image.html path=view.baseline label=view.baseline_label shape=view.volume.result continuous=view.volume.continuous_range %}
+    {{ view.thumbnail_labels[1] | escape }}
+  </span>
+  {% elsif view.baseline %}
+    {% include grid-image.html path=view.baseline label=view.baseline_label hidden=true shape=view.volume.result continuous=view.volume.continuous_range %}
+  {% endif %}
+  <span>
+    {% include grid-image.html path=result label=result_label pixels=pixels shape=view.volume.result continuous=view.volume.continuous_range %}
+    {% if grid.image %}{{ grid.method }} simulation{% endif %}
+    {% if view.thumbnail_labels %}{{ view.thumbnail_labels[2] | escape }}{% endif %}
+  </span>
+</a>
+{% endfor %}

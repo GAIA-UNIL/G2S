@@ -1,0 +1,479 @@
+# Use guide_only for diagnostics, client usage and calibration. Only a demo with
+# matching input and settings gets a URL. Scripts are relative to each language folder.
+# The two browser examples already supply their own grids. Other simulation
+# previews use site-relative paths and label the displayed band or volume.
+# Volume dimensions use x, y, z. Camera angles are azimuth and elevation in degrees.
+qs:
+  method: QS
+  guide: QuickSampling
+  anchor: strebelle-example
+  title: Simulate a channel network
+  summary: Follow the white channels through both grids. Look for similar widths and bends even where a channel takes a different path.
+  kind: Categorical
+  script: qs/strebelle
+  image: Strebelle
+  size: 250
+  result: qs-strebelle.png
+  url: /browser/?algorithm=qs&image=strebelle
+  parameters: { n: 50, k: 1.2 }
+  seed: 1927
+  check: The result should contain only the two input categories.
+  llms: true
+es:
+  method: ES
+  guide: EchoSampling
+  anchor: stone-example
+  title: Reproduce a stone texture
+  summary: Compare the sizes of the stones and the widths of the dark gaps. Look for a similar texture in a different arrangement.
+  kind: Continuous
+  script: es/stone
+  image: Stone
+  size: 200
+  result: es-stone.png
+  url: /browser/
+  parameters: { n: 32, M: 8, R: 8, k: 1.5 }
+  seed: 1927
+  check: Every cell should have a finite value drawn from the training image.
+  llms: true
+gap:
+  preview:
+    input: /assets/images/simulations/gap-input.png
+    input_label: Stone with the missing area in blue
+    result: /assets/images/simulations/gap.png
+    result_label: QS gap filling
+  method: QS
+  guide: QuickSampling
+  anchor: gap-filling
+  title: Fill a gap in an image
+  summary: Remove the central 80 × 80 cells from Stone. Fill the missing area and check that all original values around it stay fixed.
+  kind: Continuous
+  script: qs/gapFilling
+  llms: true
+conditional:
+  preview:
+    input: /browser/assets/Stone.png
+    input_label: Stone training image
+    result: /assets/images/simulations/conditional.png
+    result_label: QS with 50 observations
+  method: QS
+  guide: QuickSampling
+  anchor: conditional-simulation
+  title: Simulate a field around known observations
+  summary: Place observations in an otherwise empty grid and simulate around them. The original measurements should stay fixed.
+  kind: Continuous
+  script: qs/conditionalSimulation
+  llms: true
+volume:
+  preview:
+    input: /assets/images/simulations/volume-input.png
+    input_label: Training volume · 32 × 24 × 12
+    result: /assets/images/simulations/volume.png
+    result_label: ES volume · 32 × 24 × 12
+    volume:
+      input: [32, 24, 12]
+      result: [32, 24, 12]
+      camera: [143, 30]
+  method: ES
+  guide: EchoSampling
+  anchor: native-python-example
+  title: Condition a 3D volume
+  summary: Keep eight observations along a vertical borehole and simulate the rest of the grid. The example checks each simulated value against its source in the training image.
+  kind: Categorical
+  script: es/EchoSampling
+  python_only: true
+  llms: true
+downscale:
+  preview:
+    input: /assets/images/simulations/downscale-input.png
+    input_label: Gobi dunes · fine training band
+    result: /assets/images/simulations/downscale.png
+    result_label: QS downscaled image
+  method: QS
+  guide: QuickSampling
+  anchor: downscaling
+  title: Downscale a coarse image
+  summary: Learn the relationship between coarse and fine imagery, then use a coarse observation to guide a finer simulation.
+  kind: Continuous
+  script: qs/downscaling
+multiple:
+  preview:
+    input: /assets/images/simulations/multiple-a.png
+    input_label: Horizontal stripes
+    second: /assets/images/simulations/multiple-b.png
+    second_label: Vertical stripes
+    result: /assets/images/simulations/multiple.png
+    result_label: QS with two training images
+  method: QS
+  guide: QuickSampling
+  anchor: simulation-with-multiple-training-images
+  title: Combine two training images
+  summary: Compare a single pattern with a simulation that can draw from both horizontal and vertical stripes.
+  kind: Categorical
+  script: qs/Multiple_TI
+multivariate:
+  preview:
+    input: /assets/images/simulations/multivariate-input.png
+    input_label: Training image · first variable
+    result: /assets/images/simulations/multivariate.png
+    result_label: QS · first simulated variable
+  method: QS
+  guide: QuickSampling
+  anchor: multivariate-simulation
+  title: Simulate several variables together
+  summary: Simulate two continuous variables and a categorical variable, then compare the effect of conditioning one of the variables.
+  kind: Mixed
+  script: qs/multivariateSimulation
+three_d:
+  preview:
+    input: /assets/images/simulations/three-d-input.png
+    input_label: Damier training volume · 30 × 30 × 30
+    result: /assets/images/simulations/three-d.png
+    result_label: QS volume · 30 × 30 × 30
+    volume:
+      input: [30, 30, 30]
+      result: [30, 30, 30]
+  matlab_preview:
+    input: /assets/images/simulations/fold-input.png
+    input_label: Fold training volume · 50 × 80 × 20
+    result: /assets/images/simulations/fold.png
+    result_label: QS simulation · 50 × 80 × 10
+    volume:
+      input: [50, 80, 20]
+      result: [50, 80, 10]
+      continuous_range: [0, 1]
+      camera: [34, 29]
+    kind: Mixed
+  method: QS
+  guide: QuickSampling
+  anchor: 3d-simulation
+  title: Simulate a 3D grid
+  summary: Python uses the Damier checkerboard. Select MATLAB in the code panel to view Fold. Switch between Continuous and Categorical at the same cut depth to see where values exceed 0.5.
+  kind: Categorical
+  script: qs/3D
+unconditional:
+  preview:
+    input: /browser/assets/Stone.png
+    input_label: Stone training image
+    result: /assets/images/simulations/unconditional.png
+    result_label: Unconditional QS simulation
+  method: QS
+  guide: QuickSampling
+  anchor: unconditional-simulation
+  title: Run an unconditional simulation
+  summary: Start with a grid of unknown cells. Compare a continuous training image with a realisation of the same size.
+  kind: Continuous
+  script: qs/unconditionalSimulation
+l1:
+  preview:
+    input: /browser/assets/Stone.png
+    input_label: Stone training image
+    result: /assets/images/simulations/l1.png
+    result_label: QS with L1 mismatch
+  method: QS
+  guide: QuickSampling
+  anchor: unconditional-simulation-with-the-l1-mismatch
+  title: Simulate Stone with L1 and L2 mismatch
+  summary: Use the same input to compare L2 with the default and custom L1 settings.
+  kind: Continuous
+  script: qs/unconditionalSimulationL1
+rotate:
+  preview:
+    input: /browser/assets/Strebelle.png
+    input_label: Strebelle training image
+    result: /assets/images/simulations/rotate.png
+    result_label: QS with local rotation
+  method: QS
+  guide: QuickSampling
+  anchor: 2d-rotation-map
+  title: Rotate patterns across a grid
+  summary: Rotate the search neighbourhood by −90° on the left and +90° on the right. Compare the channels with a run using the same seed and no rotation map.
+  kind: Categorical
+  script: qs/qs_rotation_2d
+  python_only: true
+rotation_check:
+  guide_only: true
+  method: QS
+  guide: QuickSampling
+  anchor: 2d-constant-rotation-equivalence-check
+  title: Check a constant 2D rotation
+  summary: Compare a constant rotation map with a rotated training image.
+  kind: Categorical
+  script: qs/qs_rotation_equivalence_2d
+  python_only: true
+scale:
+  preview:
+    input: /browser/assets/Strebelle.png
+    input_label: Strebelle training image
+    result: /assets/images/simulations/scale.png
+    result_label: QS with local scaling
+  method: QS
+  guide: QuickSampling
+  anchor: 2d-scale-map
+  title: Change pattern size with a scale map
+  summary: Compare the local channel widths with a simulation using the same seed and no scale map.
+  kind: Categorical
+  script: qs/qs_scale_2d
+  python_only: true
+quaternion:
+  preview:
+    input: /assets/images/simulations/quaternion-input.png
+    input_label: Three flat beds · 60 × 16 × 60
+    result: /assets/images/simulations/quaternion.png
+    result_label: QS with rotations from −48° to +48° · 60 × 16 × 60
+    volume:
+      input: [60, 16, 60]
+      result: [60, 16, 60]
+      camera: [24, 20]
+  method: QS
+  guide: QuickSampling
+  anchor: 3d-quaternion-rotation-map
+  title: Fold three beds with a 3D rotation map
+  summary: The rotation varies from −48° to +48° across x and y. Turn the grid to see the two crests shift with depth. Only one vertical column is fixed.
+  kind: Categorical
+  script: qs/qs_quaternion_rotation_3d
+  python_only: true
+scale_3d:
+  preview:
+    input: /assets/images/simulations/scale-3d-input.png
+    input_label: 1× training image · 6 cells per block edge
+    baseline: /assets/images/simulations/scale-3d-small.png
+    baseline_label: ½× QS · 3 cells per block edge
+    result: /assets/images/simulations/scale-3d.png
+    result_label: 2× QS · 12 cells per block edge
+    thumbnail_labels: [1×, ½×, 2×]
+    volume:
+      input: [24, 24, 24]
+      result: [24, 24, 24]
+      camera: [32, 28]
+  method: QS
+  guide: QuickSampling
+  anchor: 3d-scale-map
+  title: Halve and double the checkerboard blocks
+  summary: Count the blocks along any edge of the 24³ grid. You’ll see 4 in the training image, 8 at ½× and 2 at 2×. Three short strips at one corner keep the blocks aligned.
+  kind: Categorical
+  script: qs/qs_scale_3d
+  python_only: true
+scale_rotate:
+  preview:
+    input: /browser/assets/Strebelle.png
+    input_label: Strebelle training image
+    result: /assets/images/simulations/scale-rotate.png
+    result_label: QS with radial scaling and rotation
+  method: QS
+  guide: QuickSampling
+  anchor: 2d-scale-and-rotation-maps
+  title: Combine scale and rotation maps
+  summary: Change the local orientation and scale together, then compare with the original geometry.
+  kind: Categorical
+  script: qs/qs_scale_rotation_2d
+  python_only: true
+async:
+  guide_only: true
+  method: QS
+  guide: QuickSampling
+  anchor: asynchronous-mode
+  title: Submit a job and check its progress
+  summary: Keep the job ID, query its status and download the result once the simulation has finished.
+  kind: Continuous
+  script: qs/async_status
+fields:
+  guide_only: true
+  method: QS
+  guide: QuickSampling
+  anchor: minimal-schema-output
+  title: Read named result fields
+  summary: Inspect the simulation, index map, elapsed time and job ID returned by a single call.
+  kind: Continuous
+  script: qs/unconditional
+ds_lines:
+  preview:
+    input: /assets/images/simulations/ds-lines-input.png
+    input_label: Four parallel stripes · 32 × 32
+    baseline: /assets/images/simulations/ds-lines-baseline.png
+    baseline_label: DS without rotation · 144 × 144
+    result: /assets/images/simulations/ds-lines.png
+    result_label: DS with local rotation · 144 × 144
+  method: DS
+  guide: DirectSampling
+  anchor: parallel-lines
+  title: Bend parallel lines in 2D
+  summary: Start with four straight stripes. The rotation map varies from 0° to 70° with a local tolerance of ±5°. Try setting the angle to 45° everywhere to see what the map changes.
+  kind: Categorical
+  script: ds/DirectSamplingLines
+  llms: true
+ds_layers:
+  preview:
+    input: /assets/images/simulations/ds-layers-input.png
+    input_label: Two flat layers · 24 × 16 × 40
+    baseline: /assets/images/simulations/ds-layers-baseline.png
+    baseline_label: DS without rotation · 64 × 16 × 40
+    result: /assets/images/simulations/ds-layers.png
+    result_label: DS with varying dip · 64 × 16 × 40
+    volume:
+      input: [24, 16, 40]
+      result: [64, 16, 40]
+      camera: [18, 17]
+  method: DS
+  guide: DirectSampling
+  anchor: flat-layers
+  title: Fold two flat layers in 3D
+  summary: Keep the left face fixed and simulate one vertical slice at a time. The dip varies from −35° to 35° along the x-axis. Only the two layers are shown.
+  kind: Categorical
+  script: ds/DirectSamplingLayers
+  llms: true
+ds_aquifer:
+  preview:
+    input: /assets/images/simulations/ds-aquifer-input.png
+    input_label: Three flat layers · 40 × 40 × 40
+    result: /assets/images/simulations/ds-aquifer.png
+    result_label: Folded aquifer · 180 × 150 × 120
+    volume:
+      input: [40, 40, 40]
+      result: [180, 150, 120]
+      camera: [24, 13]
+  method: DS
+  guide: DirectSampling
+  anchor: folded-aquifer
+  title: Fold a 3D aquifer from three layers
+  summary: Six dips guide the fold. The three beds repeat through the taller grid. Flip the volume to compare the arch on the front face with the trough at the back.
+  kind: Categorical
+  script: ds/DirectSamplingAquifer
+  llms: true
+ds_continuous:
+  preview:
+    input: /browser/assets/Stone.png
+    input_label: Stone training image
+    result: /assets/images/simulations/ds-continuous.png
+    result_label: Continuous DS simulation
+  method: DS
+  guide: DirectSampling
+  anchor: continuous-simulation
+  title: Simulate a continuous field with Direct Sampling
+  summary: Scan a grayscale training image for neighbourhoods that meet a mismatch threshold.
+  kind: Continuous
+  script: ds/DirectSamplingContinuous
+ds_categories:
+  preview:
+    input: /browser/assets/Strebelle.png
+    input_label: Strebelle training image
+    result: /assets/images/simulations/ds-categories.png
+    result_label: Categorical DS simulation
+  method: DS
+  guide: DirectSampling
+  anchor: categorical-simulation
+  title: Recreate channels with Direct Sampling
+  summary: Simulate the Strebelle channel pattern using categorical mismatch and compare the result to the training image.
+  kind: Categorical
+  script: ds/DirectSamplingCategorical
+ds_transforms:
+  preview:
+    input: /browser/assets/Stone.png
+    input_label: Stone training image
+    result: /assets/images/simulations/ds-transforms.png
+    result_label: DS with rotation and scaling
+  method: DS
+  guide: DirectSampling
+  anchor: local-rotation-and-scale-transforms
+  title: Vary the rotation and scale of a stone texture
+  summary: Follow the texture from the centre to the corners. The mapped angle increases from 0° to 60° and the scale from 0.9 to 1.15. Try setting both tolerances to zero.
+  kind: Continuous
+  script: ds/DirectSamplingTransform
+ds_mixed:
+  preview:
+    input: /assets/images/simulations/ds-mixed-input.png
+    input_label: Training image · intensity band
+    result: /assets/images/simulations/ds-mixed.png
+    result_label: DS · simulated intensity band
+  method: DS
+  guide: DirectSampling
+  anchor: mixed-multivariate-simulation
+  title: Combine categories and intensities
+  summary: Simulate a binary channel mask alongside a continuous variable derived from its neighbourhood.
+  kind: Mixed
+  script: ds/DirectSamplingMixedFull
+  llms: true
+aligned:
+  preview:
+    input: /assets/images/simulations/aligned-a.png
+    input_label: Aligned field 1
+    second: /assets/images/simulations/aligned-b.png
+    second_label: Aligned field 2
+    result: /assets/images/simulations/aligned.png
+    result_label: Anchor Sampling result
+  method: AS
+  guide: AnchorSampling
+  anchor: minimal-python-example
+  title: Sample from aligned training images
+  summary: Keep grid coordinates fixed while choosing between two aligned fields. The index map identifies the training image selected at each cell.
+  kind: Continuous
+  script: as/anchor_sampling
+snesim:
+  preview:
+    input: /browser/assets/Strebelle.png
+    input_label: Strebelle training image
+    result: /assets/images/simulations/snesim.png
+    result_label: SNESIM · 1,000 × 1,000
+  method: SNESIM
+  guide: SNESIM
+  anchor: examples
+  title: Simulate channels on multiple grid levels
+  summary: Build a search tree from Strebelle, then inspect the channel network created from coarse to fine grid levels.
+  kind: Categorical
+  script: snesim/snesim_example
+calibration:
+  guide_only: true
+  method: QS
+  guide: QSCalibration
+  anchor: examples
+  title: Choose QS parameters with a calibration map
+  summary: Vary the neighbour count and candidate count across one grid. Look for settings that preserve the texture of Stone.
+  kind: Continuous
+  script: qs/qsCalibrationMap
+autoqs:
+  guide_only: true
+  method: AutoQS
+  guide: AutoQS
+  anchor: examples
+  title: Explore parameter combinations with AutoQS
+  summary: Run a calibration on Stone and inspect how the choice of neighbourhood affects the result.
+  kind: Continuous
+  script: auto_qs/autoQS
+distributed:
+  preview:
+    input: /assets/images/simulations/distributed-input.png
+    input_label: Four Stone training images
+    result: /assets/images/simulations/distributed.png
+    result_label: Four adjoining QS results
+  method: Distributed QS
+  guide: DistributedQuickSampling
+  anchor: example-workflow
+  title: Split a simulation into subdomains
+  summary: Run neighbouring QS jobs on one machine and check the boundaries where the subdomains meet.
+  kind: Continuous
+pydev:
+  preview:
+    input: /assets/images/simulations/pydev-input.png
+    input_label: Two observations · no training image
+    result: /assets/images/simulations/pydev.png
+    result_label: pyDev smooth random field
+  method: pyDev
+  guide: PyDevTutorial
+  anchor: before-you-start
+  title: Simulate a smooth field from two known values
+  summary: Use a custom Python algorithm to combine inverse-distance weighting with Gaussian noise while preserving two observations.
+  kind: Continuous
+  python_only: true
+  llms: true
+guided:
+  preview:
+    input: /assets/images/simulations/guided-input.png
+    input_label: Training image · second band
+    result: /assets/images/simulations/guided.png
+    result_label: NDS · reconstructed band
+  method: NDS
+  guide: NarrowDistributionSelection
+  anchor: examples
+  title: Reconstruct a partially observed band
+  summary: Use a complete band and sparse observations of a second band to fill the missing values. Check that the guide and the known samples stay fixed.
+  kind: Continuous
+  script: nds/guided

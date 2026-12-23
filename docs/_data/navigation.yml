@@ -1,5 +1,9 @@
 - title: Brief overview
   url: /briefOverview.html
+- title: Simulation examples
+  url: /examples.html
+- title: Browser simulation
+  url: /browser/
 - title: Installation
   url: /installation.html
   sublinks:
@@ -17,6 +21,8 @@
 - title: Algorithms
   url: /algorithms.html
   sublinks:
+    - title: Echo Sampling
+      url: /algorithms/EchoSampling.html
     - title: QuickSampling
       url: /algorithms/QuickSampling.html
     - title: Anchor Sampling

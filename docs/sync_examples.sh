@@ -13,3 +13,6 @@ mkdir -p "${TARGET_ROOT}/python" "${TARGET_ROOT}/matlab"
 cp -R "${REPO_ROOT}/example/python/." "${TARGET_ROOT}/python/"
 cp -R "${REPO_ROOT}/example/matlab/." "${TARGET_ROOT}/matlab/"
 find "${TARGET_ROOT}" -type d -name "__pycache__" -prune -exec rm -rf {} +
+
+# Keep existing local builds and the Pages workflow on the same demo package.
+bash "${SCRIPT_DIR}/sync_browser.sh"
