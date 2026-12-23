@@ -28,8 +28,10 @@ endif
 export brewIsAvailable := $(shell brew -v > /dev/null 2>&1 && echo 1 || echo 0)
 
 ifeq ($(brewIsAvailable),1)
-	export LIBINC+=-I$(shell  brew --prefix)/include
-	export LIB_PATH+=-L$(shell  brew --prefix)/lib
+	BREW_PREFIX := $(shell brew --prefix)
+	export LIBINC+=-I$(BREW_PREFIX)/include
+	export LIB_PATH+=-L$(BREW_PREFIX)/lib
+	BREW_ZMQ_HPP := $(BREW_PREFIX)/include/zmq.hpp
 endif
 
 export NVCC=nvcc
@@ -78,8 +80,7 @@ ifneq ($(wildcard $(FFTW_SIMD_PREFIX)/lib/libfftw3f.a),)
 endif
 ZMQ_HPP_PATH := $(abspath $(MAKEFILE_DIR)/../include/zmq.hpp)
 ZMQ_HPP_URL := https://raw.githubusercontent.com/zeromq/cppzmq/master/zmq.hpp
-ZMQ_HPP_AVAILABLE := $(shell [ -f "$(ZMQ_HPP_PATH)" ] && echo 1 || echo 0)
-ifeq ($(ZMQ_HPP_AVAILABLE),0)
+ifeq ($(wildcard $(ZMQ_HPP_PATH) $(BREW_ZMQ_HPP)),)
 ZMQ_HPP_DOWNLOADED := $(shell \
 	mkdir -p "$(dir $(ZMQ_HPP_PATH))" >/dev/null 2>&1; \
 	if command -v curl >/dev/null 2>&1; then \

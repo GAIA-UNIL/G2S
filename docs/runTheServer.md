@@ -7,19 +7,20 @@ toc-depth: 2
 ---
 
 # Run the server
-Simply run `g2s server` to launch the server, optionally accompanied by any of the below settings. Alternatively, run `g2s enable` to launch the server and make sure it relaunches at start-up when you reboot your machine (and run `g2s disable` to disable this service again).
-If you did not install g2s through linuxbrew but chose the manual installation from source instead, launch the server by running `./g2s_server` from within the G2S/build/c++-build (or G2S/build/intel-build for the intel version).
+For a source build, run `./build/c++-build/g2s_server -kod` from the repository root. For an Intel build, use `./build/intel-build/g2s_server -kod`. Keep that terminal open while using the client.
 
-ⓘ The server generates logs- and data-files in subfolders /tmp/G2S/logs and /tmp/G2S/data that are saved for debug purposes. Runtime directories use group-writable permissions (`0770`), so shared deployments should run the server under the service user and trusted group that are expected to access job data. Files are currently automatically removed at the reboot of the computer, at the launch of the server or after one day. This parameterization can be changed with -kod and -age.
+If you installed the [Homebrew formula](installation/server.html), use `g2s server -kod` in the foreground. Run `g2s --help` for help. Older launchers pass `g2s server --help` through to the server and can start it. To run it as a service instead, use `brew services start open-geocomputing/brew/g2s` and `brew services stop open-geocomputing/brew/g2s`. The Homebrew launcher also provides `g2s enable` and `g2s disable`.
+
+Server instances on the same host share `/tmp/G2S`, even on different ports. Starting a server without `-kod` clears previous data and logs. With `-kod`, the server still removes files older than `-age` (one day by default). Save results you need elsewhere. Runtime directories use group-writable permissions (`0770`), so shared deployments should use a service user and trusted group.
 
 ### Parameterization
 
 | Flag | Description |
 | --- | --- |
 | `-d` | Run as daemon |
-| `-To n` | Shutdown the server if there is no activity after n seconds, 0 for ∞ (default: 0) |
+| `-To n` | Set the ZeroMQ socket timeout in seconds. The server continues running when idle. |
 | `-p` | Select a specific port for the server (default: 8128) |
-| `-kod` | Keep old data, if the flag is not present all files from previous runs are erased at launch |
+| `-kod` | Keep previous files up to the age limit at startup |
 | `-age` | Set the time in second after files need to be removed (default: 86400 s = 1d) |
 
 #### Advanced parameters

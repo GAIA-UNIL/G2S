@@ -37,13 +37,21 @@ jobs:
     - name: Install dependencies (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        brew install zeromq jsoncpp zlib fftw cppzmq libomp curl
-        wget "https://raw.githubusercontent.com/zeromq/cppzmq/master/zmq.hpp" -O include/zmq.hpp
+        brew install zeromq jsoncpp fftw cppzmq libomp
 
     - name: Build project
       run: |
         cd build/
         make c++ -j
+
+    - name: Check Homebrew packaging (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        # A fresh build should use the installed cppzmq header without downloading another.
+        test ! -e include/zmq.hpp
+        ruby -c build/g2s-package/g2s-brew/g2s.rb
+        sh -n build/g2s-package/g2s-brew/make-recipe.sh
+        bash -n build/g2s-package/g2s-brew/g2s
 
     - name: Run unit tests
       run: |

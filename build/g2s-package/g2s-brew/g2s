@@ -6,15 +6,15 @@ Usage: g2s [COMMAND] [OPTIONS]
 
 Commands:
   server      Start the server with the specified options
-  enable      Enable the g2s.service (service)
-  disable     Disable the g2s.service (service)
+  enable      Start the Homebrew service and enable it at login
+  disable     Stop the Homebrew service and disable it at login
   killall     Kill all running g2s server processes
 
 Server Options:
   -d          Run as daemon
-  -To n       Shutdown the server if there is no activity after n seconds, 0 for ∞ (default: 0)
+  -To n       Set the ZeroMQ socket timeout in seconds
   -p          Select a specific port for the server (default: 8128)
-  -kod        Keep old data, if the flag is not present all files from previous runs are erased at launch
+  -kod        Keep previous files up to the age limit at startup
   -age        Set the time in seconds after which files need to be removed (default: 86400 s = 1d)
 
 Advanced Server Options:
@@ -23,7 +23,6 @@ Advanced Server Options:
 Examples:
   g2s server
   g2s server -d
-  g2s start
   g2s enable
 
 For more information, visit https://gaia-unil.github.io/G2S/
@@ -46,8 +45,14 @@ case "$1" in
     killall g2s_server
     ;;
   server)
-    cd "$(dirname $(readlink -f "$0") )/../libexec"
-    ./g2s_"${1}" "${@:2}"
+    shift
+    if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+      show_help
+      exit 0
+    fi
+    launcher=$(readlink -f "$0") || exit 1
+    cd "${launcher%/*}/../libexec" || exit 1
+    exec ./g2s_server "$@"
     ;;
   *)
     echo "Unknown command: $1"
