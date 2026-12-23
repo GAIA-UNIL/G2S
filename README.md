@@ -91,6 +91,8 @@ Because this format uses native in-memory sizes and encodings, compatibility acr
 
 ## Build note
 
+Git ignores the local clFFT cache and installation under `build/clfft/` and compiled test outputs in `test/geostat*/out/`.
+
 `make` in `build/Makefile` checks whether `include/zmq.hpp` exists. If missing, it auto-downloads `zmq.hpp` from `cppzmq` using `curl` (preferred), then `wget`, then `python`.
 
 For Python wheels, `zmq.h` must also be available. The packaging Makefile fetches the header from the same pinned libzmq 4.3.5 release used by the Windows build; `setup.py` additionally checks pyzmq and system include paths for source builds outside that helper.
