@@ -44,6 +44,7 @@ enum simType
 
 void printHelp(){
 	printf("Anchor Sampling (AS)\n");
+	g2s::reporting::printStorageHelp();
 }
 
 int main(int argc, char const *argv[]) {
@@ -93,6 +94,8 @@ int main(int argc, char const *argv[]) {
 	if(reportFile!=nullptr){
 		g2s::reporting::markStarted(reportFile, "as");
 	}
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 
 	for (int i = 0; i < argc; ++i)
 	{
@@ -960,23 +963,23 @@ int main(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n",time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n",time);
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)time));
-	g2s::reporting::markFinished(reportFile, time);
 
 	if(saveThread.joinable()){
 		saveThread.join();
 	}
 
+	bool written;
 	if(usePaddedDomain){
 		g2s::DataImage croppedId=qs_padding_utils::cropDataImageCenter(id,spatialPadding,outputDims);
 		g2s::DataImage croppedDI=qs_padding_utils::cropDataImageCenter(DI,spatialPadding,outputDims);
-		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",croppedId,outputIndexFilename);
-		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",croppedDI,outputFilename);
+		written=outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",croppedId,outputIndexFilename},
+		                                               {1,"simulation",croppedDI,outputFilename}});
 	}else{
-		g2s::reporting::writeOutput(reportFile,uniqueID,2,"indexmap",id,outputIndexFilename);
-		g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",DI,outputFilename);
+		written=outputs.finish(reportFile,uniqueID,time,{{2,"indexmap",id,outputIndexFilename},
+		                                               {1,"simulation",DI,outputFilename}});
 	}
 
 	free(seedForIndex);
 	free(simulationPathIndex);
-	return 0;
+	return written ? 0 : 1;
 }

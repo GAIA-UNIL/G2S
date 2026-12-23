@@ -58,6 +58,8 @@ enum class TreeStrategy {
 struct CliOptions {
 	FILE* reportFile = stdout;
 	bool closeReportFile = false;
+	bool showHelp = false;
+	g2s::reporting::OutputWriter outputs;
 	unsigned uniqueID = std::numeric_limits<unsigned>::max();
 
 	bool verbose = false;
@@ -125,6 +127,7 @@ void printHelp() {
 	printf("  -di <hash_or_name>            Destination image id (required)\n");
 	printf("  -ii <hash_or_name>            TI index image (optional, selects tree/TI per node)\n");
 	printf("  -o  <output_name>             Output id (optional)\n");
+	g2s::reporting::printStorageHelp();
 	printf("  --tree-strategy <mode>        first|ii|merged (default=merged)\n");
 	printf("  -j  <threads>                 Worker thread count (optional)\n");
 	printf("  -mg <level>                   Max multi-grid level (levels run from <level> down to 0)\n");
@@ -228,6 +231,7 @@ bool parseCliOptions(int argc, const char* argv[], CliOptions& outOptions) {
 	std::multimap<std::string, std::string> args = g2s::argumentReader(argc, argv);
 
 	if (args.count("-h") == 1 || args.count("--help") == 1) {
+		outOptions.showHelp = true;
 		printHelp();
 		return false;
 	}
@@ -239,6 +243,7 @@ bool parseCliOptions(int argc, const char* argv[], CliOptions& outOptions) {
 		fprintf(stderr, "[SNESIM] %s\n", errorMessage.c_str());
 		return false;
 	}
+	if (!outOptions.outputs.configure(args,outOptions.reportFile)) return false;
 
 	for (int i = 0; i < argc; ++i) {
 		fprintf(outOptions.reportFile, "%s ", argv[i]);
@@ -988,7 +993,7 @@ int main(int argc, char const* argv[]) {
 		if (options.closeReportFile && options.reportFile) {
 			fclose(options.reportFile);
 		}
-		return 0;
+		return options.showHelp ? 0 : 1;
 	}
 	FILE* reportFile = options.reportFile;
 	if (options.verbose) {
@@ -1248,12 +1253,12 @@ int main(int argc, char const* argv[]) {
 	fprintf(reportFile, "compuattion time: %.0f ms\n", simulationLoopTime);
 	g2s::reporting::recordMetric(reportFile, "simulation_ms", std::to_string((long long)simulationLoopTime));
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)simulationLoopTime));
-	g2s::reporting::markFinished(reportFile, simulationLoopTime);
-
-	g2s::reporting::writeOutput(reportFile,outputId,1,"simulation",destinationImage,options.outputName);
+	const bool written=options.outputs.finish(reportFile,outputId,simulationLoopTime,{
+		{1,"simulation",destinationImage,options.outputName}
+	});
 
 	if (options.closeReportFile) {
 		fclose(reportFile);
 	}
-	return 0;
+	return written ? 0 : 1;
 }

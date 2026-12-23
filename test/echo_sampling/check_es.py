@@ -180,6 +180,8 @@ class EchoSampling(unittest.TestCase):
             simulate(ti, di, "-ki", np.ones((2, 2), np.float32))
         with self.assertRaisesRegex(Exception, "Invalid value for -M"):
             simulate(ti, di, "-M", 0)
+        with self.assertRaisesRegex(Exception, "-storage expects"):
+            simulate(ti, di, "-storage", "unknown")
 
     def test_shared_driver(self):
         # Use continuous data because DS postprocesses categorical singletons.

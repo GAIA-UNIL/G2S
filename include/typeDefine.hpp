@@ -19,7 +19,15 @@
 #define TYPE_DEFINE_HPP
 
 namespace g2s {
-enum class GzipLevel { Default, Fastest };
+enum class GzipLevel { Default, Fastest, Stored };
+
+struct GzipOptions {
+	GzipLevel level;
+	unsigned bufferBytes; // Zero keeps zlib's default buffer.
+
+	constexpr GzipOptions(GzipLevel level=GzipLevel::Default, unsigned bufferBytes=0)
+		: level(level), bufferBytes(bufferBytes) {}
+};
 }
 
 

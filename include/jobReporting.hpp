@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -329,14 +330,21 @@ inline std::string outputName(jobIdType job, unsigned index){
 	return "im_"+std::to_string(index)+"_"+std::to_string(job);
 }
 
+enum class StorageMode { Compact, Fast, Stored };
+
 // One serialization per result. Only explicit CLI names get an extra link.
-inline void writeOutput(FILE* report, jobIdType job, unsigned index, const std::string& semanticName,
-                        DataImage& image, const std::string& alias=""){
+inline bool writeOutput(FILE* report, jobIdType job, unsigned index, const std::string& semanticName,
+                        DataImage& image, const std::string& alias="", StorageMode mode=StorageMode::Compact){
 	const auto name=outputName(job,index);
-	const auto level=semanticName=="indexmap" ? GzipLevel::Fastest : GzipLevel::Default;
-	image.write(name,true,alias,level);
+	const bool indexMap=semanticName=="indexmap";
+	GzipOptions gzip(indexMap ? GzipLevel::Fastest : GzipLevel::Default);
+	if(mode!=StorageMode::Compact){
+		gzip={mode==StorageMode::Stored || indexMap ? GzipLevel::Stored : GzipLevel::Fastest,128u*1024};
+	}
+	if(!image.write(name,true,alias,gzip)) return false;
 	recordOutputDescriptor(report,index,semanticName,name);
 	logOutput(report,semanticName,name,image);
+	return true;
 }
 
 inline void recordWarning(FILE* reportFile, const std::string& message){
@@ -366,6 +374,61 @@ inline void recordError(FILE* reportFile, const std::string& message, int errorC
 	setProgressValue(context, "last_update_unix_ms", nowUnixMsString());
 	rewriteProgressFile(context);
 }
+
+inline void printStorageHelp(const char* defaultMode="compact"){
+	printf("  -storage fast|stored|compact  Result compression (default %s)\n",defaultMode);
+}
+
+// Each worker owns its settings. Uploads and periodic snapshots use their own defaults.
+class OutputWriter {
+	StorageMode mode=StorageMode::Compact;
+
+public:
+	struct Output {
+		unsigned index;
+		std::string key;
+		DataImage& image;
+		std::string alias;
+	};
+
+	bool configure(std::multimap<std::string,std::string>& args, FILE* report, const char* defaultMode="compact"){
+		const auto it=args.find("-storage");
+		const std::string value=it==args.end() ? defaultMode : it->second;
+		if(args.count("-storage")>1 || (value!="fast" && value!="stored" && value!="compact")){
+			const char* message="-storage expects one value (fast, stored or compact)";
+			fprintf(report,"%s\n",message);
+			recordError(report,message);
+			return false;
+		}
+		args.erase("-storage");
+		mode=value=="fast" ? StorageMode::Fast : value=="stored" ? StorageMode::Stored : StorageMode::Compact;
+		logParameter(report,"storage",value);
+		recordMetric(report,"storage",value);
+		return true;
+	}
+
+	// Only mark the job complete after publishing every numbered result and alias.
+	bool finish(FILE* report, jobIdType job, double durationMs, std::initializer_list<Output> outputs) const {
+		using Clock=std::chrono::steady_clock;
+		using Milliseconds=std::chrono::duration<double,std::milli>;
+		double totalMs=0;
+		for(const auto& output:outputs){
+			const auto begin=Clock::now();
+			if(!writeOutput(report,job,output.index,output.key,output.image,output.alias,mode)){
+				const auto message="Cannot write "+output.key+" output";
+				fprintf(report,"%s\n",message.c_str());
+				recordError(report,message);
+				return false;
+			}
+			const double ms=Milliseconds(Clock::now()-begin).count();
+			totalMs+=ms;
+			recordMetric(report,output.key+"_write_ms",std::to_string(ms));
+		}
+		recordMetric(report,"output_write_ms",std::to_string(totalMs));
+		markFinished(report,durationMs);
+		return true;
+	}
+};
 
 inline void registerReportFile(FILE* reportFile, jobIdType jobId, const std::string& reportPath){
 	if(!reportFile || jobId==jobIdType(-1)) return;

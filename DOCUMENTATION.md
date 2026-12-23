@@ -159,6 +159,7 @@ assert result["simulation"].shape == result["indexmap"].shape == shape
 | `-R-adaptive` | 0 | Up to 32 additional random draws when the best ordinary candidate scores above the threshold |
 | `-adaptive-batch` | off | Recheck after each batch of 1 to `-R-adaptive` draws, accounting for observations outside the TI support |
 | `-es-device-rng` | off | CUDA only. Generate ordinary proposals and tie salts on the GPU, changing the seeded realization |
+| `-storage` | `fast` | [Output compression](#cache-keys-and-output-files) for new results. Choose `fast`, `stored` or `compact` |
 | `-adaptive-threshold` | 0 | Finite nonnegative score threshold. Requires a positive `-R-adaptive` |
 | `-k` | 1.5 | Select zero-based rank `floor(U * k)` for uniform U in [0, 1), capped at the last available rank |
 | `-s`, `-j` | clock seed, 1 worker | Fixed seed for repeatability and G2S worker count. Fractional job values scale the available OpenMP threads |
@@ -336,7 +337,15 @@ The hash covers the serialized image including its header, or the exact JSON byt
 
 The two key formats have separate cache entries. Existing files are left in place until normal expiry. Reusing an identical payload under the same key and encoding refreshes its access time without rewriting it. New payloads are written to temporary files in the cache directory and published only after closing successfully. Concurrent writers can share the winner's file.
 
-Native workers use gzip level 1 for new `indexmap` outputs. The shared writer selects the level by the output's semantic name. Simulation images, uploads and other compressed outputs keep the default level. The gzip level is independent of the cache key, so existing objects keep their original compression until they expire.
+The native ES, QS, AS, DS, DS-L, NDS, AutoQS, SNESIM, Echo and pyDev workers accept one `-storage` setting per job for their final results. ES defaults to `fast` on CPU and CUDA. All other workers default to `compact`. For poorly compressible floats, try `"-storage", "stored"` in a Python call when disk space permits larger files.
+
+| `-storage` mode | Simulation and other output gzip level | Index map gzip level | Write buffer per stream |
+| --- | --- | --- | --- |
+| `fast` | 1 | 0 | 128 KiB |
+| `stored` | 0 | 0 | 128 KiB |
+| `compact` | zlib default | 1 | zlib default |
+
+Level 0 stores the bytes in a gzip stream with the usual checksum and `.bgrid.gz` suffix. A stored univariate grid takes about four bytes per cell plus headers and framing. A simulation and index map at level 0 take about 8 MB for a million cells. The levels affect only new files. A cache hit or a concurrent writer can supply an identical image stored at another level. The client receives the same uncompressed grid bytes in every mode. Uploads, autosaves and the browser's in-memory files keep their existing settings.
 
 The 2019 transition to numbered outputs left calls that wrote the same image twice. Native results now use `im_1_<job>`, `im_2_<job>` and successive numbers, with the semantic names recorded in job metadata. For QS and ES, the first two are `simulation` and `indexmap`. NDS also returns `narrowness` and `simulation_path`. Explicit native aliases link directly to the stored file. Scripts using the old automatic names must switch to the numbered names. The browser QS adapter reads and removes those same numbered outputs from its private in-memory filesystem.
 
@@ -351,6 +360,17 @@ python3 build/python-build/tests/test_concurrency.py
 ### Worker time and completion checks
 
 Measure the full worker runtime from launching `qs` or `es` to process exit. Subtract the worker's reported computation time (`result["time"]`, in seconds) to obtain the time spent outside its algorithm timer. Divide that difference by the full worker runtime to obtain the worker overhead fraction. The worker reads input files, sets up the simulation, writes results and cleans up within this interval. A calculation based on the elapsed Python call also includes client and server communication and queueing.
+
+Native workers report the requested mode as `storage` and a timing for each output, such as `simulation_write_ms` or `indexmap_write_ms`. These cover serialization, hashing, cache lookup, any new file write and close, links and output reporting. `output_write_ms` sums those times. The timings exclude client polling, downloads and any later operating system flush to disk. Use fresh results to compare modes. The worker reports a job error if it cannot write a grid or create a requested link.
+
+```python
+compute_ms = 1000 * result["time"]
+write_ms = float(result["output_write_ms"])
+if compute_ms > 0:
+    print(f"Writing results took {write_ms:.2f} ms ({100 * write_ms / compute_ms:.2f}% of simulation time)")
+```
+
+The native server waits on its ZeroMQ socket when idle. An incoming request wakes it immediately. A 10 ms timeout lets it check for completed workers and dispatch queued jobs even when clients are silent.
 
 Native clients check completion immediately and target 50 ms between checks, counting the time taken by the previous request. This is a client-side interval. Scheduling and network latency can delay a check. Progress and log requests remain about 600 ms apart during a run. The shared clients also collect the final update when a job finishes. The one-shot `-statusOnly` operation does not wait for completion.
 

@@ -52,7 +52,8 @@ enum simType
 
 
 void printHelp(){
-	printf ("that is the help");
+	printf("Automatic QuickSampling calibration (autoQS)\n");
+	g2s::reporting::printStorageHelp();
 }
 
 int main(int argc, char const *argv[]) {
@@ -91,9 +92,10 @@ int main(int argc, char const *argv[]) {
 		}
 	}
 	arg.erase("-r");
-	if(reportFile!=nullptr){
-		g2s::reporting::markStarted(reportFile, "auto_qs");
-	}
+	if(!reportFile) reportFile=stderr;
+	g2s::reporting::markStarted(reportFile, "auto_qs");
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 	for (int i = 0; i < argc; ++i)
 	{
 		fprintf(reportFile,"%s ",argv[i]);
@@ -707,7 +709,6 @@ int main(int argc, char const *argv[]) {
 	fprintf(reportFile,"compuattion time: %7.2f s\n", time/1000);
 	fprintf(reportFile,"compuattion time: %.0f ms\n", time);
 	g2s::reporting::recordMetric(reportFile, "duration_ms", std::to_string((long long)time));
-	g2s::reporting::markFinished(reportFile, time);
 	// free memory
 
 	for (unsigned int i = 0; i < nbThreads; ++i)
@@ -727,16 +728,11 @@ int main(int argc, char const *argv[]) {
 
 	delete[] computeDeviceModuleArray;
 
-	// new filename 
-	numberOFsampleimage.write(std::string("im_3_")+std::to_string(uniqueID));
-	devErrorimage.write(std::string("im_2_")+std::to_string(uniqueID));
-	meanErrorimage.write(std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 1, "mean_error", std::string("im_1_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 2, "deviation_error", std::string("im_2_")+std::to_string(uniqueID));
-	g2s::reporting::recordOutputDescriptor(reportFile, 3, "sample_count", std::string("im_3_")+std::to_string(uniqueID));
-	g2s::reporting::logOutput(reportFile, "sample_count_image_runtime", std::string("im_3_")+std::to_string(uniqueID), numberOFsampleimage);
-	g2s::reporting::logOutput(reportFile, "deviation_error_image_runtime", std::string("im_2_")+std::to_string(uniqueID), devErrorimage);
-	g2s::reporting::logOutput(reportFile, "mean_error_image_runtime", std::string("im_1_")+std::to_string(uniqueID), meanErrorimage);
+	const bool written=outputs.finish(reportFile,uniqueID,time,{
+		{3,"sample_count",numberOFsampleimage,""},
+		{2,"deviation_error",devErrorimage,""},
+		{1,"mean_error",meanErrorimage,""}
+	});
 	
 
 	// if(saveThread.joinable()){
@@ -754,5 +750,5 @@ int main(int argc, char const *argv[]) {
 	}
 	#endif
 
-	return 0;
+	return written ? 0 : 1;
 }

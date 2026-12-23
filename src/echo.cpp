@@ -24,6 +24,11 @@
 int main(int argc, char const *argv[]) {
 
 	std::multimap<std::string, std::string> arg=g2s::argumentReader(argc,argv);
+	if(arg.count("-h") || arg.count("--help")){
+		printf("Echo -ti image\n");
+		g2s::reporting::printStorageHelp();
+		return 0;
+	}
 
 	char logFileName[2048]={0};
 	char sourceFileName[2048];
@@ -51,6 +56,8 @@ int main(int argc, char const *argv[]) {
 		reportFile=stderr;
 	}
 	g2s::reporting::markStarted(reportFile, "echo");
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(arg,reportFile)) return 1;
 	for (int i = 0; i < argc; ++i)
 	{
 		fprintf(reportFile,"%s ",argv[i]);
@@ -86,9 +93,5 @@ int main(int argc, char const *argv[]) {
 		fprintf(reportFile, "Variable %d is: %s\n", i, (srcInput._types[i]==g2s::DataImage::VariableType::Categorical ? "Categorical" : "Continuous") );
 	}
 
-	g2s::reporting::writeOutput(reportFile,uniqueID,1,"simulation",srcInput,outputFilename);
-	g2s::reporting::markFinished(reportFile, 0.0);
-
-
-	return 0;
+	return outputs.finish(reportFile,uniqueID,0.0,{{1,"simulation",srcInput,outputFilename}}) ? 0 : 1;
 }

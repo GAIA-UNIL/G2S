@@ -115,7 +115,7 @@ void runCuda(const EchoCudaRequest& job) {
 #endif
 }
 
-void run(Args& args,FILE* report,jobIdType id) {
+bool run(Args& args,FILE* report,jobIdType id) {
 	// These client controls can be forwarded by the G2S server.
 	for(const char* key:{"-p","-silent","-TO","-noTO","-submitOnly","-noReturn"}) args.erase(key);
 	const bool optimizePath=args.erase("-wPO")!=0;
@@ -174,6 +174,8 @@ void run(Args& args,FILE* report,jobIdType id) {
 	const unsigned threads=unsigned(requested);
 	const auto out=option(args,"-o");
 	const auto indexOut=option(args,"-oi");
+	g2s::reporting::OutputWriter outputs;
+	if(!outputs.configure(args,report,"fast")) return false;
 	const auto kernelName=option(args,"-ki"), pathName=option(args,"-sp"), tableName=option(args,"-kcoh");
 	std::vector<Image> tis,kernels;
 	tis.push_back(load(report,"-ti",option(args,"-ti")));
@@ -331,9 +333,7 @@ void run(Args& args,FILE* report,jobIdType id) {
 		g2s::reporting::logParameter(report,"adaptive_draws",std::to_string(adaptiveStats.draws));
 		g2s::reporting::logParameter(report,"adaptive_improved",std::to_string(adaptiveStats.improved));
 	}
-	g2s::reporting::writeOutput(report,id,1,"simulation",di,out);
-	g2s::reporting::writeOutput(report,id,2,"indexmap",indexMap,indexOut);
-	g2s::reporting::markFinished(report,ms);
+	return outputs.finish(report,id,ms,{{1,"simulation",di,out},{2,"indexmap",indexMap,indexOut}});
 }
 } // namespace
 
@@ -347,6 +347,7 @@ int main(int argc,char const* argv[]) {
 		       "  [-adaptive-batch count]  Stop batches once the attainable excess meets the threshold\n"
 		       "  [-es-device-rng]  Generate CUDA proposals with Philox (changes the seeded result)\n"
 		       "  [-W_CUDA device] [-es-cuda 32|128]  CUDA for 2D or 3D with optional weights and penalty\n");
+		g2s::reporting::printStorageHelp("fast");
 		return 0;
 	}
 	FILE* report=stderr;
@@ -358,8 +359,7 @@ int main(int argc,char const* argv[]) {
 		}
 		id=integer(args,"-id",id);
 		g2s::reporting::markStarted(report,"es");
-		run(args,report,id);
-		return 0;
+		return run(args,report,id) ? 0 : 1;
 	}catch(const std::exception& e) {
 		fprintf(report ? report : stderr,"ES error: %s\n",e.what());
 		if(report) g2s::reporting::recordError(report,e.what());
