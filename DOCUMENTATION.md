@@ -96,6 +96,32 @@ For production HTTPS hosting, include `http://127.0.0.1:8129` in `connect-src` a
 
 `browser/deploy/` is intentionally copyable as a complete static preview site. It is a try-before-installing experience, not a replacement for the local G2S server: the local server remains recommended and is expected to be roughly 5–10× faster for current workloads. The package contains `index.html`, `app.js`, the local Lottie runtime and `assets/qs_logo.json`, Stone and Strebelle training images, the browser engine files, and both compiled Wasm variants. Its in-page demo runs full-size QS simulations with a new seed on every run, and the optional Python/MATLAB bridge does not use server-side simulation. A compatibility-mode warning links to the isolated Cloudflare deployment for multithreaded execution. Run `make -C build wasm` before copying the folder so the Wasm files match the current source. The deployment host must return COOP/COEP/CORP headers and allow `http://127.0.0.1:8129` in `connect-src`; see `browser/deploy/README.md`.
 
+## Homebrew server formula
+
+Homebrew reads [the separate tap](https://github.com/open-geocomputing/homebrew-brew/blob/master/Formula/g2s.rb). The [local proposal](build/g2s-package/g2s-brew/g2s.rb) pins the commit used by the [1.0.1 Python publication workflow](https://github.com/GAIA-UNIL/G2S/actions/runs/42994593174) because there is no matching server release tag. The optional `--HEAD` source follows `master`, which includes Echo Sampling. Keep the 1.1.0 development snapshot out of the stable channel until release.
+
+The proposal builds the CPU server and uses `build/algosName.config` to install each native worker once, preserving its aliases. CUDA, Intel/MKL, distributed QS and pyDev remain source-build options. The formula uses the launcher from the selected archive, so launcher changes here require a new source revision to reach the tap.
+
+To prepare a candidate, run the following from the repository root with a published Git ref available locally. This example reproduces the first proposal with Echo Sampling.
+
+```sh
+build/g2s-package/g2s-brew/make-recipe.sh f679a8ec079f73fac267aae911f150b4b48f1b09
+ruby -c build/g2s-package/g2s-brew/out/Formula/g2s.rb
+```
+
+The script pins the full commit, checks the archive's version against Git, and hashes that same download. It only writes the ignored `out/Formula/g2s.rb`. Review the diff against the tap's `Formula/g2s.rb`. Test the candidate in a disposable tap with `brew install --build-from-source`, `brew test`, `brew linkage --test` and `brew audit --strict` using its fully qualified name. The proposed test checks the launcher, worker registry and native sampling without starting a server or touching shared job data.
+
+### Hosting Homebrew bottles on GitHub
+
+The proposed migration uses [Homebrew’s tap workflows](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap) in [open-geocomputing/homebrew-brew](https://github.com/open-geocomputing/homebrew-brew). GitHub Actions builds the precompiled packages (bottles) and publishes them to [GitHub Releases in the tap](https://github.com/open-geocomputing/homebrew-brew/releases) after review. GitHub Pages continues to serve the installation guide.
+
+1. Add the test and manual publish workflows to the tap’s default branch, `master`. Then open a separate pull request for the formula update. Remove the old Linux bottle block when changing the version.
+2. Wait for `brew test-bot` to build and test the stable formula on Apple Silicon macOS and x86-64 Linux. Review the pull request and leave it open.
+3. Run the tap’s `brew pr-pull` workflow on `master` with the pull request number and the exact reviewed head commit SHA. It publishes the bottles under a versioned release such as `g2s-1.0.1` and pushes the formula with the release URL and checksums. The `--HEAD` build continues to compile from source.
+4. On a clean runner for each platform, run `brew install open-geocomputing/brew/g2s` and `brew test open-geocomputing/brew/g2s`. Confirm the install log downloads from the tap’s GitHub release and pours the bottle. A source build can also pass the test.
+
+Retire the custom bottle host after those checks pass. Users with an old tap checkout need to run `brew update` to pick up the new download location. Previously pinned copies of the old formula still reference the old host.
+
 ## Generated Python build tree
 
 `build/python-build/preprocess` creates a local packaging mirror by copying the repository `src`, `include`, `src_interfaces`, and `include_interfaces` trees into `build/python-build/`.

@@ -8,15 +8,18 @@ toc-depth: 3
 
 
 ## Installation of the server {#installServer}
+
+**For current algorithms, build from source.** The command `brew install open-geocomputing/brew/g2s` selects the [public tap](https://github.com/open-geocomputing/homebrew-brew/blob/master/Formula/g2s.rb). Its 0.98.019 server predates the 1.x interfaces, native Direct Sampling, Anchor Sampling, SNESIM and Echo Sampling. It has no `--HEAD` option. Installing the [Python client](interfaces.html) separately does not upgrade the server.
+
 <!--Tab Buttons-->
 <div class="tab">
-  <button class="tablinks" onclick="openTab(event, 'linux','os')">
+  <button class="tablinks linux" onclick="openTab(event, 'linux','os')">
     <img src="{{ site.baseurl }}/assets/images/linux.png" alt="Linux">
   </button>
-  <button class="tablinks" onclick="openTab(event, 'macOS','os')">
+  <button class="tablinks macOS" onclick="openTab(event, 'macOS','os')">
     <img src="{{ site.baseurl }}/assets/images/apple.png" alt="macOS">
   </button>
-  <button class="tablinks" onclick="openTab(event, 'Windows','os')">
+  <button class="tablinks Windows" onclick="openTab(event, 'Windows','os')">
     <img src="{{ site.baseurl }}/assets/images/Windows.png" alt="Windows">
   </button>
   <a href="cluster.html">
@@ -26,84 +29,52 @@ toc-depth: 3
   </a>
 </div>
 
-<div class="langcontent os linux">
+<div class="langcontent os linux Windows">
 
-### Installation of the server on Ubuntu
+### Build on Ubuntu or Windows with WSL
 
-1. Install linuxbrew `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-2. Run `brew install open-geocomputing/brew/g2s`
-3. Use the `g2s` command 
+On Windows, install [WSL with Ubuntu](https://learn.microsoft.com/windows/wsl/install) and run these commands in the WSL terminal.
 
-</div>
+```sh
+sudo apt update
+sudo apt install git build-essential libzmq3-dev libjsoncpp-dev zlib1g-dev libfftw3-dev curl
+git clone https://github.com/GAIA-UNIL/G2S.git
+cd G2S
+make -C build -j4 c++ USE_CURL=no
+./build/c++-build/g2s_server -kod
+```
 
-<div class="langcontent os macOS">
+The build uses `curl` to fetch the C++ header for ZeroMQ if needed. You can run `make -C build fftw-simd` before compiling for SIMD-optimized FFTW. If you have the Intel C++ compiler and MKL, use `make -C build -j4 intel` and run `./build/intel-build/g2s_server -kod`.
 
-### Installation of the server on macOS
-
-1. Install homebrew if not already done `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-2. Run `brew install open-geocomputing/brew/g2s`
-3. Use the `g2s` command 
-
-</div>
-
-<div class="langcontent os Windows">
-
-### Installation of the server on Windows 10
-
-1. Check that the latest updates of Windows are installed
-2. Install WSL following [these instructions](https://docs.microsoft.com/en-us/windows/wsl/install-win10), and select a Linux distribution (we recommend choosing Ubuntu for beginners).
-3. Install linuxbrew `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-4. Run `brew install open-geocomputing/brew/g2s`
-5. Use the `g2s` command 
-</div>
-
-
-<div class="langcontent os linux">
-
-### Installation of the server manually from source on Ubuntu
-
-#### Automatic with GCC on Ubuntu
-
-1. First clone the code from this GitHub: `git clone https://github.com/GAIA-UNIL/G2S.git`
-2. Then run `build/c++-build/install_needs_W_VM.sh`
-
-#### Manual (including Intel C++ Compiler)
-
-1. First clone the code from this GitHub: `git clone https://github.com/GAIA-UNIL/G2S.git`
-2. Basics for compiling are needed (e.g. on Ubuntu: build-essential).
-3. The following packages are required: ZMQ, JsonnCpp and zlib for G2S; fftw3 for QS and NDS.
-4. To install them on Ubuntu: `sudo apt install build-essential libzmq3-dev libjsoncpp-dev zlib1g-dev libfftw3-dev libcurl4-openssl-dev -y` (libcurl4-openssl-dev is optional).
-5. The C++ extension for ZMQ is required too, and can be installed via: `wget "https://raw.githubusercontent.com/zeromq/cppzmq/master/zmq.hpp" -O ./include/zmq.hpp`
-6. Go to the build subfolder.
-   Optional, recommended for QS and NDS speed: run `make fftw-simd` first. It builds a SIMD-optimized single-precision FFTW (NEON on ARM, SSE2/AVX/AVX2 on x86-64) that the following `make` links in place of the system FFTW.
-7. Run: `make -j`, if the Intel C++ compiler is installed, the adapted version will be compiled too. The Intel compiler can be downloaded freely in many cases: [here](https://software.intel.com/en-us/qualify-for-free-software).
-   To manually select between GCC or Intel compiler use `make c++ -j` or `make intel -j`, respectively.
-8. Run: `make install`
-
-#### Optional: pyDev (Python prototyping)
-
-The [pyDev]({{ site.baseurl }}/algorithms/PyDev.html) algorithm, which runs simulation algorithms written in Python, is an optional component. Install Python 3.14 or later with numpy (`python3.14t` recommended), then in the `build` folder run `make pydev` before `make install`.
+To install the launcher and workers under your home directory, run `make -C build install INSTALL_DIR="$HOME/.local" USE_CURL=no` and add `$HOME/.local/bin` to your `PATH`. For [pyDev]({{ site.baseurl }}/algorithms/PyDev.html), install Python 3.14 or later with NumPy and run `make -C build pydev` before installing.
 
 </div>
 
 <div class="langcontent os macOS">
 
-### Installation of the server manually from source on macOS
+### Build on macOS with Homebrew dependencies
 
-#### using Homebrew (now recommended)
+Install the Xcode Command Line Tools (`xcode-select --install`) and [Homebrew](https://brew.sh/) if needed. macOS provides zlib. The following commands build the **1.1.0 development snapshot with Echo Sampling** in a new directory without replacing an existing G2S installation.
 
-1. First clone the code from this GitHub: `git clone https://github.com/GAIA-UNIL/G2S.git`
-2. Install the package manager [Homebrew](https://brew.sh/) (if not already done)
-3. The following packages are required: ZMQ, JsonnCpp and zlib for G2S. fftw3 for QS and NDS.
-4. To install them with Homebrew: `brew install fftw zmq jsoncpp cppzmq curl` Note: curl is optional.
-5. Go to the `build` subfolder.
-   Optional, recommended for QS and NDS speed: run `make fftw-simd` first. It builds a SIMD-optimized single-precision FFTW (NEON on ARM, SSE2/AVX/AVX2 on x86-64) that the following `make` links in place of the system FFTW. Homebrew's FFTW has no NEON kernels on Apple silicon, so this makes QS about 1.5× faster there.
-6. Run: `make -j`, if the Intel C++ compiler is installed the adapted version will be compiled too. The Intel compiler can be downloaded freely in many cases: [here](https://software.intel.com/en-us/qualify-for-free-software). Obviously, Intel compiler is only for Intel CPUs 😁. To manually select between GCC or Intel compiler use `make c++ -j` or `make intel -j`, respectively.
-7. Run: `make install`
+```sh
+brew install zeromq cppzmq jsoncpp fftw libomp
+git clone https://github.com/GAIA-UNIL/G2S.git
+cd G2S
+git checkout --detach f679a8ec079f73fac267aae911f150b4b48f1b09
+cp "$(brew --prefix cppzmq)/include/zmq.hpp" include/zmq.hpp
+make -C build -j4 c++ USE_CURL=no
+./build/c++-build/g2s_server -kod
+```
+
+For the source used to publish the **1.0.1 Python client**, substitute `06f8c83e49bf23034e666d93025a7f4b984afe3b` in the checkout step. That build does not include Echo Sampling. To follow the current development branch, omit the checkout step. Copying the header prevents older builds from downloading another copy of cppzmq during compilation.
+
+The server runs in the foreground on port 8128. Use one server at a time because instances share [temporary job data]({{ site.baseurl }}/runTheServer.html). To check the running server from Python, use `from g2s import g2s; print(g2s('-serverVersion'))`.
+
+For an optional SIMD-optimized FFTW build, run `make -C build fftw-simd` before compiling the development snapshot. To install the launcher under your home directory after compiling, run `make -C build install INSTALL_DIR="$HOME/.local" USE_CURL=no` and add `$HOME/.local/bin` to your `PATH`.
 
 #### Optional: pyDev (Python prototyping)
 
-The [pyDev]({{ site.baseurl }}/algorithms/PyDev.html) algorithm, which runs simulation algorithms written in Python, is an optional component that is not included in the Homebrew package. To add it to a source installation, install Python 3.14 or later with numpy (`python3.14t` recommended), then in the `build` folder run `make pydev` before `make install`.
+To include [pyDev]({{ site.baseurl }}/algorithms/PyDev.html) in a source installation, install Python 3.14 or later with NumPy (`python3.14t` recommended), then run `make -C build pydev` before installing. The Homebrew package excludes pyDev.
 
 #### using MacPort (now deprecated)
 
@@ -115,16 +86,5 @@ The [pyDev]({{ site.baseurl }}/algorithms/PyDev.html) algorithm, which runs simu
 6. Run: `make -j`, if the Intel C++ compiler is installed the adapted version will be compiled too. The Intel compiler can be downloaded freely in many cases: [here](https://software.intel.com/en-us/qualify-for-free-software). 
 To manually select between GCC or Intel compiler use `make c++ -j` or `make intel -j`, respectively.
 7. Run: `make install`
-
-</div>
-
-<div class="langcontent os Windows">
-
-### Installation of the server manually from source on Windows 10
-
-1. Check that the latest updates of Windows are installed
-2. Install WSL following [these instructions](https://docs.microsoft.com/en-us/windows/wsl/install-win10), and select a Linux distribution (we recommend choosing Ubuntu for beginners).
-3. Clone the code from this GitHub repository: https://github.com/GAIA-UNIL/G2S.git (or download and unzip the zip-file on the top right of this page).
-4. In Windows, go to the directory `build/c++-build` and run/double-click `install.bat`.
 
 </div>

@@ -51,6 +51,19 @@ For reporting-path checks, `example/python/reporting/reporting_probe.py` and `ex
 
 The native G2S server is currently supported on *UNIX*-based systems, *Linux* and *macOS*. Windows 10+ users can run the server through WSL (Windows Subsystem for Linux), while the Python client interface is also published as a native Windows wheel.
 
+## Running the server on macOS
+
+The [public Homebrew formula](https://github.com/open-geocomputing/homebrew-brew/blob/master/Formula/g2s.rb) still installs **0.98.019**. For the current server, including Echo Sampling, use Homebrew for the dependencies and build from the root of this checkout.
+
+```sh
+brew install zeromq cppzmq jsoncpp fftw libomp
+make -C build -j4 c++ USE_CURL=no
+./build/c++-build/g2s_server -kod
+```
+
+Keep the server running while you use a [client interface](docs/installation/interfaces.md). `pip install G2S` installs the Python client only. The server normally clears old job data on startup. `-kod` keeps files younger than the configured age limit (one day by default).
+
+The [server installation guide](docs/installation/server.md) gives exact source revisions for 1.0.1 and the 1.1.0 development snapshot, plus instructions for Linux and WSL. The [proposed Homebrew update](DOCUMENTATION.md#homebrew-server-formula) offers 1.0.1 by default and Echo Sampling via `--HEAD` once the separate tap adopts it. The [distribution plan](DOCUMENTATION.md#hosting-homebrew-bottles-on-github) uses GitHub Releases for prebuilt packages.
 
 ## Image caching and output names in G2S 1.1.0
 
@@ -97,7 +110,7 @@ Because this format uses native in-memory sizes and encodings, compatibility acr
 
 Git ignores the local clFFT cache and installation under `build/clfft/` and compiled test outputs in `test/geostat*/out/`.
 
-`make` in `build/Makefile` checks whether `include/zmq.hpp` exists. If missing, it auto-downloads `zmq.hpp` from `cppzmq` using `curl` (preferred), then `wget`, then `python`.
+`make` in `build/Makefile` looks for `include/zmq.hpp` in the checkout and then in Homebrew's include directory. If neither provides the header, it downloads `zmq.hpp` from `cppzmq` using `curl`, `wget` or Python.
 
 For Python wheels, `zmq.h` must also be available. The packaging Makefile fetches the header from the same pinned libzmq 4.3.5 release used by the Windows build; `setup.py` additionally checks pyzmq and system include paths for source builds outside that helper.
 The release workflow targets CPython 3.9 through 3.14, including free-threaded CPython 3.14 (`3.14t`), on Linux, Apple Silicon macOS, and 64-bit Windows. Linux Python 3.9 jobs use Ubuntu 22.04 because newer Ubuntu runner images do not provide that interpreter; the wheels still build inside manylinux 2.28. CPython 3.15 is exercised as a non-blocking preview in the TestPyPI workflow and is not part of the production release matrix until Python 3.15 is final.

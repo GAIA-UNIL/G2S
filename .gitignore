@@ -121,6 +121,10 @@ build/algosName.config
 *.asv
 
 *.rb-e
+# Locally generated Homebrew formula, staging files and bottles
+/build/g2s-package/g2s-brew/out/
+/build/g2s-package/g2s-brew/*.bottle*.tar.gz
+/build/g2s-package/g2s-brew/*.bottle.json
 _site
 Gemfile.lock
 build/python-build/g2s/_version.py
