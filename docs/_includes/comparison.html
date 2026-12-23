@@ -1,0 +1,19 @@
+<dialog id="comparison" aria-labelledby="comparison-title">
+  <header>
+    <h2 id="comparison-title" aria-live="polite"></h2>
+    <button type="button" aria-label="Close comparison" autofocus>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </header>
+  <div class="comparison-grids"></div>
+  <footer>
+    <button type="button" aria-label="Previous comparison">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    </button>
+    <span></span>
+    <button type="button" aria-label="Next comparison">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+    </button>
+  </footer>
+</dialog>
+<script defer src="{{ '/assets/js/comparison.js' | relative_url }}"></script>

@@ -2,6 +2,10 @@
 
 ## 1.1.0 (unreleased)
 
+- Fixed native Direct Sampling rotation and scale matching in vector and full simulation. The first simulated cell can now use previously skipped conditioning cells. Rebuild `ds` to use these fixes. Seeded results with transforms or conditioning can change.
+- Added Python and MATLAB examples that generate parallel lines in 2D and two flat layers in 3D, then simulate bends and folds with Direct Sampling.
+- Added a three-layer aquifer example and linked camera and cutaway controls for the training images, simulations and reference runs in all 3D examples. The QS Fold viewer can switch between its continuous and categorical variables.
+- The QS rotation example now folds three beds with angles varying from −48° to +48°. The 3D scale example compares a checkerboard with half-size and double-size blocks on equal grids. Updated the Fold and conditioned ES simulations and their saved previews.
 - Added header-only XXH3-128 cache keys for image and JSON uploads and native output files. The shared interfaces negotiate SHA-256 compatibility with older servers.
 - Use gzip level 1 for new native index maps. Other compressed images retain the default gzip setting.
 - Check completion every 50 ms in native clients while keeping progress and log refreshes at 600 ms and collecting the final update.

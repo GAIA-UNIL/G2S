@@ -1,25 +1,16 @@
 ---
-title: Installation of interfaces
+title: "Install the Python, MATLAB and R interfaces"
+description: "Install the G2S Python package, build the MATLAB MEX interface or prepare the R package. Check that the selected interface loads."
 author:
   - Mathieu Gravey
 date: 2023-03-13
 toc-depth: 3
+last_modified_at: 2026-12-23
 ---
 
-## Installation of interfaces
+# Installation of interfaces
 
-<!--Tab Buttons-->
-<div class="tab">
-  <button class="tablinks" onclick="openTab(event, 'python', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Python.svg" alt="Python">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'matlab', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Matlab.png" alt="Matlab">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'R', 'interface')">
-    <img src="{{ site.baseurl }}/assets/images/Rlogo.svg" alt="R">
-  </button>
-</div>
+{% include selector.html kind="language" %}
 
 <div class="langcontent interface python">
 
@@ -27,7 +18,9 @@ toc-depth: 3
 
 #### Automatic installation
 
-Simply use `pip install G2S`
+```bash
+pip install G2S
+```
 
 #### Manual compilation
 
@@ -39,35 +32,28 @@ Simply use `pip install G2S`
 
 #### Check proper interface installation
 
-Simply run `from g2s import g2s; g2s('--version')`
+```python
+from g2s import g2s
+g2s('--version')
+```
 </div>
 
 <div class="langcontent interface matlab">
 
 ### MATLAB
-<!--Tab Buttons-->
-<div class="tab">
-  <button class="tablinks" onclick="openTab(event, 'linux', 'os')">
-    <img src="{{ site.baseurl }}/assets/images/linux.png" alt="Linux">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'macOS', 'os')">
-    <img src="{{ site.baseurl }}/assets/images/apple.png" alt="macOS">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'Windows', 'os')">
-    <img src="{{ site.baseurl }}/assets/images/Windows.png" alt="Windows">
-  </button>
-</div>
+{% include selector.html kind="platform" %}
 
 <div class="langcontent os linux">
 
 #### Installation on Ubuntu
 
-1. (A C++ compiler with c++17 is required)
-2. Install the static ZeroMQ and libsodium libraries: `sudo apt install libzmq3-dev libsodium-dev`
-3. Open MATLAB (R2018a or later)
-4. Go to `build/matlab-build`
-5. Run `CompileG2S`
-6. Add compiled file in the MATLAB path
+Use a C++17 compiler and install the ZeroMQ and libsodium development libraries.
+
+```bash
+sudo apt install libzmq3-dev libsodium-dev
+```
+
+Open MATLAB (R2018a or later), go to `build/matlab-build`, run `CompileG2S` and add the compiled file to your MATLAB path.
 </div>
 
 <div class="langcontent os macOS">
@@ -76,11 +62,13 @@ Simply run `from g2s import g2s; g2s('--version')`
 
 Supported and tested on Apple Silicon (arm64) with Homebrew. Intel Macs are not supported explicitly.
 
-1. Install the Xcode command line tools and the static ZeroMQ and libsodium libraries: `brew install zeromq libsodium`
-2. Open MATLAB (R2018a or later)
-3. Go to `build/matlab-build`
-4. Run `CompileG2S`
-5. Add compiled file in the MATLAB path
+Install the Xcode command line tools, then install ZeroMQ and libsodium with Homebrew.
+
+```bash
+brew install zeromq libsodium
+```
+
+Open MATLAB (R2018a or later), go to `build/matlab-build`, run `CompileG2S` and add the compiled file to your MATLAB path.
 </div>
 
 <div class="langcontent os Windows">
@@ -110,7 +98,9 @@ Supported and tested on Apple Silicon (arm64) with Homebrew. Intel Macs are not 
 
 ##### Check proper interface installation
 
-Simply run `g2s('--version')`
+```matlab
+g2s('--version')
+```
 
 </div>
 
@@ -118,6 +108,19 @@ Simply run `g2s('--version')`
 
 ## R {#R-lang}
 
-TODO !
+The [R package build](https://github.com/GAIA-UNIL/G2S/blob/master/build/rpkg-build/makefile) uses R, Rcpp, a C++17 compiler and ZeroMQ. It fetches additional sources with Git and curl and uses Python 3 to prepare jsoncpp.
+
+From the root of a G2S checkout, the build target prepares the package and calls `R CMD INSTALL`.
+
+```bash
+make -C build/rpkg-build build
+```
+
+In R, load the package and check the interface version.
+
+```r
+library(G2S)
+g2s("--version")
+```
 
 </div>

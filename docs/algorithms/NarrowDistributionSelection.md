@@ -1,5 +1,6 @@
 ---
-title: Narrow Distribution Selection
+title: "Narrow Distribution Selection for image colourisation"
+description: "Use an auxiliary image to guide colourisation with Narrow Distribution Selection. Review the narrowness, update and neighbourhood settings."
 author:
   - Mathieu Gravey
 date: 2023-03-13
@@ -7,7 +8,16 @@ toc-depth: 3
 toc: true
 redirect_from:
   - /nds
+last_modified_at: 2026-12-23
 ---
+
+# Narrow Distribution Selection (NDS)
+
+NDS uses a known variable to guide the simulation of missing values in another variable. For example, a grayscale image can guide colourisation.
+
+## Reconstruct a partially observed band {#examples}
+
+{% include include_code.md id="guided" %}
 
 ## Parameters for NDS
 
@@ -31,12 +41,6 @@ redirect_from:
 | `-W_GPU` | Use an integrated GPU if available. |  |
 | `-nV` | No Verbatim mode (experimental). |  |
 
-## Examples
-
-NDS is primarily intended for spectrally guided simulation and colorization tasks. The active implementation is controlled by the narrowness parameters `-nw` and `-nwv`, together with the chunking and update controls `-cs`, `-uds`, and `-mp`.
-
 ## Publication
 
 *Gravey, M., Rasera, L. G., & Mariethoz, G. (2019). Analogue-based colorization of remote sensing images using textural information. ISPRS Journal of Photogrammetry and Remote Sensing, 147, 242–254. https://doi.org/10.1016/j.isprsjprs.2018.11.003*
-
-

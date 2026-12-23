@@ -1,38 +1,28 @@
 ---
-title: Installation of the server
+title: "Install the G2S server on Linux, macOS or Windows"
+description: "Install the server with Homebrew, set it up on Windows through WSL, or compile G2S from source on Linux or macOS."
 author:
   - Mathieu Gravey
 date: 2023-03-13
 toc-depth: 3
+last_modified_at: 2026-12-23
 ---
 
 
-## Installation of the server {#installServer}
-<!--Tab Buttons-->
-<div class="tab">
-  <button class="tablinks" onclick="openTab(event, 'linux','os')">
-    <img src="{{ site.baseurl }}/assets/images/linux.png" alt="Linux">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'macOS','os')">
-    <img src="{{ site.baseurl }}/assets/images/apple.png" alt="macOS">
-  </button>
-  <button class="tablinks" onclick="openTab(event, 'Windows','os')">
-    <img src="{{ site.baseurl }}/assets/images/Windows.png" alt="Windows">
-  </button>
-  <a href="cluster.html">
-    <button class="tablinks">
-      <img src="{{ site.baseurl }}/assets/images/cloudGear.svg" alt="cluster">
-    </button>
-  </a>
-</div>
+# Installation of the server {#installServer}
+{% include selector.html kind="platform" cluster=true %}
 
 <div class="langcontent os linux">
 
 ### Installation of the server on Ubuntu
 
-1. Install linuxbrew `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-2. Run `brew install open-geocomputing/brew/g2s`
-3. Use the `g2s` command 
+With [Homebrew](https://brew.sh/) installed, run
+
+```bash
+brew install open-geocomputing/brew/g2s
+```
+
+Start the server with `g2s`.
 
 </div>
 
@@ -40,9 +30,13 @@ toc-depth: 3
 
 ### Installation of the server on macOS
 
-1. Install homebrew if not already done `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-2. Run `brew install open-geocomputing/brew/g2s`
-3. Use the `g2s` command 
+With [Homebrew](https://brew.sh/) installed, run
+
+```bash
+brew install open-geocomputing/brew/g2s
+```
+
+Start the server with `g2s`.
 
 </div>
 
@@ -52,9 +46,14 @@ toc-depth: 3
 
 1. Check that the latest updates of Windows are installed
 2. Install WSL following [these instructions](https://docs.microsoft.com/en-us/windows/wsl/install-win10), and select a Linux distribution (we recommend choosing Ubuntu for beginners).
-3. Install linuxbrew `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-4. Run `brew install open-geocomputing/brew/g2s`
-5. Use the `g2s` command 
+
+In the WSL terminal, with [Homebrew](https://brew.sh/) installed, run
+
+```bash
+brew install open-geocomputing/brew/g2s
+```
+
+Start the server with `g2s`.
 </div>
 
 

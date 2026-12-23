@@ -838,9 +838,11 @@ int main(int argc, char const *argv[]) {
 			if(!withNan && !forceSimulation) posteriorPath[i]=0;
 		}
 	}
-	for (g2s_path_index_t i = 0; i < numberOfPointToSimulate; ++i)
+	// DS only uses strictly earlier neighbours. Keep skipped conditioning
+	// cells at order zero, ahead of the first simulated cell.
+	for (g2s_path_index_t i = beginPath; i < simulationPathSize; ++i)
 	{
-		posteriorPath[simulationPathIndex[beginPath+i]]=i;
+		posteriorPath[simulationPathIndex[i]]=i;
 	}
 
 	auto begin=std::chrono::high_resolution_clock::now();

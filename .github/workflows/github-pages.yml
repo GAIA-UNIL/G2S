@@ -6,6 +6,7 @@ on:
       - master
     paths:
       - 'docs/**'
+      - 'browser/deploy/**'
       - 'example/**'
       - '.github/workflows/github-pages.yml'
   workflow_dispatch:
@@ -32,12 +33,23 @@ jobs:
           bundler-cache: true
           working-directory: ./docs
 
-      - name: Sync embedded examples
+      - name: Sync embedded examples and browser demo
         run: bash ./sync_examples.sh
         working-directory: ./docs
 
-      - name: Build site
-        run: bundle exec jekyll build
+      - name: Install Pandoc for Markdown exports
+        run: |
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
+
+      - name: Build and verify the site
+        env:
+          JEKYLL_ENV: production
+        run: |
+          bundle exec ruby _scripts/site.rb build
+          bundle exec ruby _scripts/check.rb
         working-directory: ./docs
 
       - name: Upload artifact

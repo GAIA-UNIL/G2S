@@ -488,7 +488,9 @@ bool simulation(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage> &T
 						}
 							if(cpt>0 || !strictInformedNeighbors){
 								neighborValueArrayVector.push_back(data);
-								neighborArrayVector.push_back(effectivePath.lag(positionSearch,rawNeighborValues));
+								// The transform applies to the simulation lookup only. TI offsets
+								// stay in the original pattern, including for raw DS values.
+								neighborArrayVector.push_back(effectivePath.lag(positionSearch,false));
 								if(!rawNeighborValues){
 									simulationNeighborArrayVector.push_back(effectivePath.lag(positionSearch,true));
 								}
@@ -830,7 +832,7 @@ bool simulationFull(FILE *logFile,g2s::DataImage &di, std::vector<g2s::DataImage
 			const int effectiveKernelIndex=(kernelImageIndex>-1 ? kernelImageIndex : 0);
 				const qs_transform_utils::EffectivePath effectivePathView=qs_transform_utils::effectivePath(transformContext,transformCaches[moduleID],*pathPosition,effectiveKernelIndex,currentPosition,currentPathOrder,currentVariable);
 				const std::vector<std::vector<int> >* effectivePath=effectivePathView.simulationPath;
-				const std::vector<std::vector<int> >* matchingPath=rawNeighborValues ? effectivePathView.simulationPath : effectivePathView.matchingPath;
+				const std::vector<std::vector<int> >* matchingPath=effectivePathView.matchingPath;
 			unsigned positionSearch=0;
 			while((numberNeighbor.size()>1||needMoreNeighbours)&&(positionSearch<effectivePath->size())){
 				unsigned dataIndex;

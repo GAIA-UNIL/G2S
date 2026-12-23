@@ -1,9 +1,9 @@
 ---
-title: Resources
+title: "Animations of QuickSampling, Direct Sampling and SNESIM"
+description: "Follow a simulation one node at a time on Stone or Strebelle. Download animated SVGs or videos for teaching multiple-point statistics."
 author:
   - Mathieu Gravey
 date: 2026-11-11
-description: Teaching resources for G2S, including animations of QuickSampling, Direct Sampling and SNESIM that show how a sequential simulation works, node by node.
 toc-depth: 2
 permalink: /resources.html
 video_base: https://github.com/GAIA-UNIL/G2S/releases/download/animations-v1

@@ -65,8 +65,8 @@ struct VectorView {
 	bool lookup(DataImage& di,unsigned& index,size_t i,int* scratch) const {
 		return di.indexWithDelta(index,cell,(*path.simulationPath)[i],scratch);
 	}
-	const std::vector<int>& lag(size_t i,bool raw) const {
-		return (*(raw ? path.simulationPath : path.matchingPath))[i];
+	const std::vector<int>& lag(size_t i,bool simulationSpace) const {
+		return (*(simulationSpace ? path.simulationPath : path.matchingPath))[i];
 	}
 };
 struct CompactView {

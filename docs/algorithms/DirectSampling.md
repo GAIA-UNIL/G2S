@@ -1,20 +1,25 @@
 ---
-title: Direct Sampling
+title: "Direct Sampling (DS) for continuous and categorical data"
+description: "Bend parallel lines in 2D and fold two flat layers in 3D with Direct Sampling. Try Python and MATLAB examples for continuous, categorical and mixed data."
 author:
   - Mathieu Gravey
 date: 2026-05-16
 toc: true
 redirect_from:
   - /ds
+last_modified_at: 2026-12-23
 ---
 
-# Direct Sampling DS
+# Direct Sampling (DS) {#direct-sampling-ds}
 
 Native Direct Sampling is available as `ds`, `DS`, or `DirectSampling`. It is a CPU-only implementation integrated with the modern G2S simulation foundation used by QS and AS: random or explicit simulation paths, vector and full simulation, per-node control maps, interface upload plumbing, informed-neighbor filtering, kernel handling, and OpenMP path-level parallelism.
 
 The old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Those names continue to resolve to the legacy executable and are intentionally separate from native `ds`.
 
 The legacy `ds-l` computes its mismatch with the same cross-correlations as QS and accepts the same L1 settings (`-cn` / `-cnorm` with the values 1 or 2, `-l1k`, `-l1w`, `-l1r`, see [QuickSampling](QuickSampling.md#l1-mismatch-for-continuous-variables)). When every variable uses L1, `-th` is the mean absolute difference as a fraction of the normalisation range, and is not squared; with L2 or a mix of variables `-th` keeps its former meaning.
+
+## Continuous simulation
+{% include include_code.md id="ds_continuous" %}
 
 ## Parameters
 
@@ -48,7 +53,7 @@ Schema outputs include `result["simulation"]` / `result.simulation`, `result["in
 
 ## Transforms
 
-Native DS can apply stochastic local transforms to the search-pattern offsets before scanning TI candidates. The TI itself is never transformed. Transformed offsets use nearest-neighbor rounding for CPU lookup.
+DS rotates and scales the sampling neighborhood at each node. It compares the values found there with the original pattern in the training image. Try [parallel lines in 2D](#parallel-lines) or [two flat layers in 3D](#flat-layers).
 
 | Flag | Description |
 | ---- | ----------- |
@@ -57,9 +62,9 @@ Native DS can apply stochastic local transforms to the search-pattern offsets be
 | `-smi` | Isotropic scale-center map, one strictly positive finite channel. |
 | `-sti` | Isotropic scale tolerance, one finite non-negative channel. It is a half-width in log-scale space. |
 
-For each simulated node, DS draws a local transform around the nominal maps. Zero tolerance is deterministic. Offsets are transformed in this order: scale, rotate, nearest-neighbor rounding. 3D quaternions are normalized before use; invalid or near-zero quaternions fall back to identity rotation.
+At each node, DS samples uniformly within the specified tolerances. Zero tolerance gives a fixed transform. DS scales each offset, rotates it, then rounds to the nearest grid cell. [Try rotation and scaling on Stone](#local-rotation-and-scale-transforms).
 
-Transform cache bins are deterministic: 1 degree for 2D angles and `0.05` for log-scale. Quantized values are used both for cache keys and transformed-offset construction.
+With positive tolerance, DS rounds sampled 2D angles to the nearest degree and log-scales to the nearest `0.05` before computing and caching offsets. In 3D, DS normalizes quaternions and uses the identity rotation for invalid or near-zero quaternions.
 
 ## Mismatch
 
@@ -67,21 +72,27 @@ Categorical mismatch is a normalized weighted mismatch count. Continuous mismatc
 
 For each simulated node, candidate order is a deterministic pseudo-random permutation over the flattened allowed TI cells. The permutation is keyed by the global seed, local per-node seed, simulation path order, and variable, so a fixed explicit path remains reproducible while changing `-s` changes the TI visit order. In parallel runs, DS waits for earlier-path strict-informed neighbors before scoring candidates, so thread timing does not change the data event.
 
-## Examples
+## Simulation examples {#examples}
 
-The following examples assume the G2S server is running.
-They are fully unconditional, create all-`NaN` destination images with the same shape as the loaded training image, and use `-j 1.00001` for path-level parallel execution.
+The first two examples generate simple training images in code, following the idea in Figures 4 and 11 of [Mariethoz and Kelly (2011)](https://doi.org/10.1029/2011WR010412). **Enlarge either pair** to compare simulations with and without rotation using the same seed. Use the native `ds` worker built from the same source as these examples.
 
-The Python examples load remote TIFFs with `urllib` and Pillow; they do not require `requests`. The MATLAB examples use `imread` with a `websave` fallback for older MATLAB releases. Legacy positional-output versions remain under `legacy_example/` and pass `-legacy_output` directly.
+### Bend parallel lines in 2D {#parallel-lines}
+{% include include_code.md id="ds_lines" %}
 
-### Continuous simulation
-{% include include_code.md examplePath="ds/DirectSamplingContinuous" %}
+### Fold two flat layers in 3D {#flat-layers}
+{% include include_code.md id="ds_layers" %}
+
+### Fold a 3D aquifer from three layers {#folded-aquifer}
+
+This example adapts [Figure 11b and 11d of Mariethoz and Kelly (2011)](https://doi.org/10.1029/2011WR010412). The six dip angles come from panel a. We estimated their positions and repeated the training profile on the middle section to guide the simulation outwards.
+
+{% include include_code.md id="ds_aquifer" %}
 
 ### Categorical simulation
-{% include include_code.md examplePath="ds/DirectSamplingCategorical" %}
+{% include include_code.md id="ds_categories" %}
 
 ### Local rotation and scale transforms
-{% include include_code.md examplePath="ds/DirectSamplingTransform" %}
+{% include include_code.md id="ds_transforms" %}
 
 ### Mixed multivariate simulation
-{% include include_code.md examplePath="ds/DirectSamplingMixedFull" %}
+{% include include_code.md id="ds_mixed" %}

@@ -1,11 +1,13 @@
 ---
-title: pyDev tutorial
+title: "Your first Python simulation algorithm with pyDev"
+description: "Build a small prediction class, run it from Python and adapt the example to predict several grid nodes at once."
 author:
   - Mathieu Gravey
 date: 2026-11-11
 toc: true
 redirect_from:
   - /pydev-tutorial
+last_modified_at: 2026-12-23
 ---
 
 # Your first Python algorithm with pyDev
@@ -15,6 +17,8 @@ This page walks through a complete, very small example: you write a simulation a
 The full reference (all parameters, environment selection, batch mode details) is on the [pyDev page]({{ site.baseurl }}/algorithms/PyDev.html).
 
 ## Before you start
+
+{% include simulation-intro.html task=site.data.simulations.pydev %}
 
 You need:
 

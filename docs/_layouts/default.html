@@ -1,77 +1,101 @@
-<!DOCTYPE html>
-<html lang="{{ site.lang | default: "en-US" }}">
+<!doctype html>
+<html lang="{{ site.lang | default: 'en-US' }}">
   <head>
-    {% include analytics.html %}
-    <meta charset='utf-8'>
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if page.playground %}
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:8129; object-src 'none'; base-uri 'none'">
+    <link rel="stylesheet" href="./demo.css">
+    {% elsif jekyll.environment == 'production' %}
+    {% include analytics.html %}
+    {% endif %}
     <link rel="icon" href="{{ '/assets/icons/favicon.ico' | relative_url }}" sizes="16x16 32x32 48x48">
     <link rel="icon" type="image/png" sizes="48x48" href="{{ '/assets/icons/favicon-48.png' | relative_url }}">
     <link rel="icon" type="image/svg+xml" sizes="any" href="{{ '/assets/icons/favicon.svg' | relative_url }}">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ '/assets/icons/apple-touch-icon.png' | relative_url }}">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
-    <link rel="stylesheet" href="{{ '/assets/css/style.css?v=' | append: site.github.build_revision | relative_url }}" media="screen" type="text/css">
-    <link rel="stylesheet" href="{{ '/assets/css/print.css' | relative_url }}" media="print" type="text/css">
-    <link rel="stylesheet" href="{{ '/assets/css/g2s.css' | relative_url }}" media="screen" type="text/css">
-
-    <script src="{{ '/assets/js/tabManager.js' | relative_url }}"></script>
-    <script src="{{ '/assets/js/codeblock.js' | relative_url }}"></script>
-
-    <!--[if lt IE 9]>
-    <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
-    <![endif]-->
-
+    <link rel="stylesheet" href="{{ '/browser/common.css' | relative_url }}">
+    <link rel="stylesheet" href="{{ '/assets/css/g2s.css' | relative_url }}">
+    <script src="{{ '/browser/theme.js' | relative_url }}"></script>
+    <script defer src="{{ '/assets/js/tabManager.js' | relative_url }}"></script>
+    <script defer src="{{ '/assets/js/pageNavigation.js' | relative_url }}"></script>
+    <script type="module" src="{{ '/assets/js/codeblock.js' | relative_url }}"></script>
+    <link rel="describedby" href="{{ '/llms.txt' | relative_url }}" type="text/plain">
+    {% if page.markdown_url %}<link rel="alternate" type="text/markdown" href="{{ page.markdown_url | relative_url }}">{% endif %}
     {% seo %}
-
-    {% include head-custom.html %}
   </head>
-
-  <body>
-    <header>
-      <div class="inner">
-        <a href="{{ '/' | absolute_url }}">
-          <h1>{{ site.title | default: site.github.repository_name }}</h1>
-        </a>
-        <h2>{{ site.description | default: site.github.project_tagline }}</h2>
-        <div class="githubButton">
-          {% if site.github.is_project_page %}
-          <a href="{{ site.github.repository_url }}" class="button"><small>View project on</small> GitHub</a>
-        {% endif %}
-        {% if site.github.is_project_page %}
-          <a href="{{ site.github.zip_url }}" class="button download"><small>Download</small>
-              .zip file</a>
-        {% endif %}
-        {% if site.github.is_project_page %}
-          <a href="{{ site.github.tar_url }}" class="button download"><small>Download</small>
-              .tar.gz file</a>
-        {% endif %}
-        {% if site.github.is_user_page %}
-          <a href="{{ site.github.owner_url }}" class="button"><small>Follow me on</small> GitHub</a>
-        {% endif %}
-        </div>
+  {% assign headings = content | toc_only | strip %}
+  {% assign indexed = false %}
+  {% if headings contains '<li' %}{% assign indexed = true %}{% endif %}
+  <body{% if indexed %} class="indexed"{% endif %}>
+    <a class="skip" href="#main-content">Skip to content</a>
+    <header class="masthead">
+      <div class="mast-inner">
+        <a class="brand" href="{{ '/briefOverview.html' | relative_url }}" aria-label="G2S overview">G2S</a>
+        <nav aria-label="Resources">
+          {% if page.playground %}
+          <a href="{{ '/briefOverview.html' | relative_url }}">Documentation</a>
+          {% else %}
+          <a href="{{ '/browser/' | relative_url }}">Run a simulation</a>
+          {% endif %}
+          <a class="docs-link" href="{{ '/installation.html' | relative_url }}">Install G2S</a>
+          <a class="repo-link" href="https://github.com/{{ site.repository }}">GitHub ↗</a>
+          <button type="button" class="theme-button" aria-label="Switch color theme">◐</button>
+        </nav>
       </div>
     </header>
-
-    <div id="content-wrapper">
-      <div class="inner clearfix">
-        <aside id="menuSidebar" class="sideMenuBar">
-          <nav class="navBar sideMenu">
-          {% assign max_levels = 3 %}
-          {% assign tocinfo= content | toc_only %}
-          {% include navigation.html menu=site.data.navigation level=1 tocinfo=tocinfo %}
-          
-          
-          </nav>
-        </aside>
-        <section id="main-content">
-          {{ content | inject_anchors }}
-        </section>
+    {% if page.overview %}
+    <section class="home-hero" aria-labelledby="briefOverview">
+      <div class="home-inner">
+        <div>
+          <h1 id="briefOverview">G2S: The GeoStatistical Server</h1>
+          <p>Simulate spatial patterns from example data. Try it in your browser or connect Python, MATLAB or R to a G2S server.</p>
+          <div class="home-actions">
+            <a href="{{ '/algorithms/QuickSampling.html' | relative_url }}">Explore QuickSampling <span aria-hidden="true">→</span></a>
+            <a href="{{ '/installation.html' | relative_url }}">Install G2S</a>
+          </div>
+        </div>
+        {% include grid-pair.html grid=site.data.simulations.qs run=true %}
       </div>
+    </section>
+    {% endif %}
+    <div class="doc-frame">
+      <aside class="guide">
+        <button id="menu-button" aria-expanded="false" aria-controls="docs-nav">Contents <span aria-hidden="true">⌄</span></button>
+        <nav id="docs-nav" aria-label="Documentation">
+          {% include navigation.html %}
+        </nav>
+      </aside>
+      {% if indexed %}
+      <nav class="page-index" aria-label="On this page">
+        <div class="index-bar">
+          <strong>On this page</strong>
+          <button type="button" id="section-button" aria-expanded="false" aria-controls="section-list">
+            On this page <span id="current-heading" aria-hidden="true"></span><span aria-hidden="true">⌄</span>
+          </button>
+          <a href="#main-content" aria-label="Back to top">↑ Top</a>
+        </div>
+        <div class="index-panel" id="section-list">
+          <input type="search" aria-label="Find a section" placeholder="Find a section" aria-controls="toc" hidden>
+          {{ headings }}
+          <p role="status" hidden>No matching sections</p>
+        </div>
+      </nav>
+      {% endif %}
+      <main id="main-content" tabindex="-1"{% unless page.playground %} class="reading"{% endunless %}>
+        {% if page.playground %}
+          {{ content }}
+        {% else %}
+          {% unless page.overview or content contains '<h1' %}<h1>{{ page.title }}</h1>{% endunless %}
+          {{ content | inject_anchors | replace: '<table', '<div class="table-scroll"><table' | replace: '</table>', '</table></div>' }}
+        {% endif %}
+      </main>
     </div>
-    <footer>
-       {% if site.github.is_project_page %}
-            <p class="repo-owner"><a href="{{ site.github.repository_url }}">{{ site.github.repository_name }}</a> is actively maintained by <a href="https://wp.unil.ch/gaia/">GAIA lab</a> at the <a href="https://www.unil.ch">University of Lausanne</a> and the <a href="https://digital-landscape.at/">Digital Landscape group</a> at the <a href="https://www.oeaw.ac.at/igf">IGF</a> of the <a href="https://www.oeaw.ac.at/">Austrian Academy of Sciences</a>.</p>
-          {% endif %}
+    {% if content contains 'data-compare=' %}
+      {% include comparison.html %}
+    {% endif %}
+    <footer class="doc-footer">
+      <p>G2S is maintained by the <a href="https://wp.unil.ch/gaia/">GAIA lab</a> at the <a href="https://www.unil.ch">University of Lausanne</a> and the <a href="https://digital-landscape.at/">Digital Landscape group</a> at <a href="https://www.oeaw.ac.at/igf">IGF</a>, <a href="https://www.oeaw.ac.at/">Austrian Academy of Sciences</a>.</p>
+      <p>{% if page.markdown_url %}<a href="{{ page.markdown_url | relative_url }}">Markdown</a> · {% endif %}<a href="{{ '/llms.txt' | relative_url }}">llms.txt</a> · <a href="https://github.com/{{ site.repository }}">GitHub ↗</a> · <a href="{{ site.github.zip_url }}">ZIP</a> · <a href="{{ site.github.tar_url }}">TAR.GZ</a></p>
     </footer>
   </body>
 </html>

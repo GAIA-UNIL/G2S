@@ -1,10 +1,13 @@
 ---
-title: Migrating to G2S 1.0
+title: "Migrate existing scripts to G2S 1.0"
+description: "Replace positional outputs with named fields in Python, MATLAB and R. See how to keep older scripts working with the legacy output option."
 author:
   - Mathieu Gravey
 date: 2026-11-10
 toc: true
 toc-depth: 2
+seo:
+  type: TechArticle
 ---
 
 # Migrating to G2S 1.0 {#migration}
@@ -74,7 +77,7 @@ The converter returns the outputs in the old order: the images first (simulation
 | 1st output (simulation)       | `simulation`                            |
 | 2nd output (index map)        | `indexmap`                              |
 | time output, in seconds       | `time`                                  |
-| `-returnMeta` output          | not needed: the fields are now at the top level (see [below](#returnmeta-is-no-longer-needed)) |
+| `-returnMeta` output          | not needed: the fields are now at the top level (see [below](#-returnmeta-is-no-longer-needed)) |
 | job id (`-submitOnly`)        | `job_id`                                |
 | progress (`-statusOnly`)      | `progress` (percentage)                 |
 

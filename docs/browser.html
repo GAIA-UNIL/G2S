@@ -1,0 +1,15 @@
+---
+title: "Run QuickSampling and Echo Sampling in your browser"
+description: "Try two geostatistical algorithms on Stone or Strebelle with WebAssembly. Inspect the result, change the input or connect a compatible Python or MATLAB client."
+permalink: /browser/
+layout: default
+playground: true
+image:
+  path: /assets/social/es.png
+  alt: Stone training grid and Echo Sampling result
+---
+{% capture demo %}{% include browser-demo.html %}{% endcapture %}
+{% assign installation = '/installation.html' | relative_url %}
+{{ demo | replace: 'https://gaia-unil.github.io/G2S/installation.html', installation }}
+<template id="client-selector">{% include selector.html kind="code" %}</template>
+<script type="module" src="./app.js"></script>

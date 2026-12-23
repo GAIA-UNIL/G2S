@@ -1,0 +1,5 @@
+<img src="{{ include.path | relative_url }}" alt="{{ include.label | escape }}"
+  {% if include.hidden %}hidden{% endif %}
+  {% if include.pixels %}width="{{ include.pixels }}" height="{{ include.pixels }}"{% else %}loading="lazy"{% endif %}
+  {% if include.continuous %}data-continuous="{{ include.path | replace: '.png', '-continuous-slices.png' | relative_url }}"{% endif %}
+  {% if include.shape %}data-shape="{{ include.shape | join: ',' }}" data-slices="{{ include.path | replace: '.png', '-slices.png' | relative_url }}"{% endif %}>

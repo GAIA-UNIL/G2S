@@ -1,11 +1,11 @@
-/* G2S QS Web Worker - SPDX-License-Identifier: GPL-3.0-or-later */
+/* G2S QS and ES Web Worker - SPDX-License-Identifier: GPL-3.0-or-later */
 
 const workerParameters = new URL(globalThis.location.href).searchParams;
 const threaded = workerParameters.get("threaded") === "1";
 const threadPoolSize = threaded ? 8 : 1;
 const moduleUrl = threaded ? "../dist/g2s-qs-pthreads.mjs" : "../dist/g2s-qs.mjs";
 
-let modulePromise;
+let modulePromise, esModule;
 
 function getModule() {
   if (!modulePromise) {
@@ -13,18 +13,27 @@ function getModule() {
       createG2SModule({
         noInitialRun: true,
         printErr: (message) => postMessage({ type: "diagnostic", message }),
-      }));
+      }),
+    );
   }
   return modulePromise;
 }
 
 async function run(request) {
-  const module = await getModule();
+  if (threaded && (!self.crossOriginIsolated || typeof SharedArrayBuffer === "undefined"))
+    throw new Error("The simulation worker cannot access shared memory.");
+  const module =
+    request.algorithm === "es"
+      ? await (esModule ??= import(threaded ? "../dist/es-mt.mjs" : "../dist/es.mjs").then(
+          ({ default: create }) => create({ noInitialRun: true }),
+        ))
+      : await getModule();
   const started = performance.now();
-  const progress = (percent, message = "") => postMessage({
-    type: "progress",
-    progress: { percent, message },
-  });
+  const progress = (percent, message = "") =>
+    postMessage({
+      type: "progress",
+      progress: { percent, message },
+    });
 
   const nativeRequest = {
     algorithm: request.algorithm,
@@ -36,7 +45,10 @@ async function run(request) {
       data: new Float32Array(array.buffer),
     })),
   };
-  const nativeResult = module.runQs(nativeRequest, progress);
+  const nativeResult =
+    request.algorithm === "es"
+      ? module.runEs(nativeRequest, progress)
+      : module.runQs(nativeRequest, progress);
   if (nativeResult.error) throw new Error(nativeResult.error);
   const metadata = {
     ...(nativeResult.metadata || {}),
@@ -45,12 +57,15 @@ async function run(request) {
     browser_max_threads: String(request.options.maximumThreads ?? 1),
   };
   if (request.options.threadRequestClamped) {
-    metadata.thread_warning =
-      `Requested ${request.options.requestedThreads} threads; browser policy limited the job to ${request.options.threads}.`;
+    metadata.thread_warning = `Requested ${request.options.requestedThreads} threads; browser policy limited the job to ${request.options.threads}.`;
   }
   const arrays = nativeResult.arrays.map((array) => {
-    const typed = array.encoding === "uint32" ? new Uint32Array(array.data) :
-      array.encoding === "int32" ? new Int32Array(array.data) : new Float32Array(array.data);
+    const typed =
+      array.encoding === "uint32"
+        ? new Uint32Array(array.data)
+        : array.encoding === "int32"
+          ? new Int32Array(array.data)
+          : new Float32Array(array.data);
     return {
       name: array.name,
       shape: Array.from(array.shape),
@@ -59,12 +74,15 @@ async function run(request) {
       buffer: typed.buffer,
     };
   });
-  postMessage({
-    type: "result",
-    arrays,
-    durationMs: nativeResult.durationMs || performance.now() - started,
-    metadata,
-  }, arrays.map((array) => array.buffer));
+  postMessage(
+    {
+      type: "result",
+      arrays,
+      durationMs: nativeResult.durationMs || performance.now() - started,
+      metadata,
+    },
+    arrays.map((array) => array.buffer),
+  );
 }
 
 self.onmessage = async (event) => {
@@ -76,7 +94,4 @@ self.onmessage = async (event) => {
   }
 };
 
-getModule().then(
-  () => postMessage({ type: "ready", capabilities: { threaded, threadPoolSize } }),
-  (error) => postMessage({ type: "fatal", message: error?.message || String(error) }),
-);
+postMessage({ type: "ready", capabilities: { threaded, threadPoolSize } });

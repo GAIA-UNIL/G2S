@@ -29,7 +29,7 @@ Run `make -C test/qs_cuda` without a GPU to check device selection and FFT score
 
 ### Native simulation features
 
-For continuous CPU simulations, QS can refine its cosine search with direct absolute differences. Use `-cn 1 -l1refine adaptive` to check every candidate that could still improve the current selection, or `-cn 1 -l1k 2 -l1refine 8` for a fixed shortlist. Refinement is off by default. See [L1 refinement](docs/algorithms/QuickSampling.md#refining-candidates-with-direct-l1) for limits and tests.
+QS uses L2 by default for continuous variables. See [L1 mismatch settings](docs/algorithms/QuickSampling.md#l1-mismatch-for-continuous-variables) for absolute differences and optional CPU refinement. Run `make -C test/qs_l1` to check the implementation against a brute-force search.
 
 Native QS supports deterministic CPU-side search-pattern transforms through `-rmi` rotation maps and `-smi` isotropic scale maps. These maps transform simulation-side neighborhood lookups while leaving the training image unchanged and keeping TI/kernel scoring on the original template offsets. The Python 2D transform examples use 500x500 Strebelle simulations with `-j 1.0001`, stronger transform maps, saved baseline comparison figures, and a constant-rotation diagnostic that compares `-rmi +pi/2` against rotated training images.
 Native DS is available as `ds`, `DS`, or `DirectSampling`; the old DS-like implementation remains available as `ds-l`, `dsl`, `DirectSamplingLike`, and `DS-L`. Native DS honors `-ii` TI-selection maps in vector and full simulation, including initial nodes that have no informed neighbors yet. DS candidate scans now use an array-free deterministic pseudo-random permutation keyed by the global seed, local per-node seed, path order, and variable instead of a contiguous wrapped TI segment, path sorting and strict-informed parallel neighbor waits are deterministic for same-seed reproducibility, and the common continuous norms `1` and `2` avoid generic `pow` calls in the hot score loop.
@@ -70,7 +70,7 @@ For QS and ES, **worker time** runs from launching the executable until it exits
 
 ## Documentation
 
-An interactive and complete documentation is available [here](https://gaia-unil.github.io/G2S/).
+Browse the [G2S documentation](https://gaia-unil.github.io/G2S/). The [example catalogue](docs/_data/simulations.yml) connects tasks to the corresponding guides and scripts.
 The `docs/algorithms/example/` folder is a generated docs mirror (from `docs/sync_examples.sh`) and is intentionally gitignored.
 
 Documentation and packaging notes should use concise, current wording because they are reused across generated artifacts.
@@ -124,7 +124,13 @@ Here `training_image` and `destination` are NumPy arrays prepared before startin
 
 After installing a locally rebuilt wheel, run `python build/python-build/tests/test_concurrency.py` to check simultaneous uploads, submissions, downloads, asynchronous controls, and worker error handling. The test starts its own loopback ZeroMQ protocol fixture and also verifies that a free-threaded interpreter keeps the GIL disabled.
 
-## QS in the browser
+## Browser simulation and documentation
+
+[Try Echo Sampling and QuickSampling on GitHub Pages](https://mgravey.com/mps.online/thread-test/). The demo runs entirely in your browser. To use the bundled version locally, run `python3 browser/serve.py` from the repository root and open [the demo](http://localhost:8000/deploy/). The same page is part of the Jekyll documentation under **Browser simulation**.
+
+To send an array from Python or MATLAB, expand **Use from Python or MATLAB**, select **Connect** and keep one tab open. Browser-capable clients can run QS. ES requires an experimental client with algorithm negotiation. See the [ES release plan](browser/ES_PLAN.md) for client requirements and validation work.
+
+### Build the QS development page
 
 The browser target runs CPU QS and FFTW entirely in a Web Worker. It shares the QS implementation with the native executable, exposes a typed Promise-based JavaScript API, and adds an on-demand loopback HTTP transport to the shared Python/MATLAB interface. Existing ZeroMQ, native, GPU, R, distributed, and asynchronous behavior remains the default; the browser path is selected explicitly with `-sa browser`.
 
@@ -161,9 +167,32 @@ Browser communication has a finite 30-second connection/heartbeat timeout. `-TO`
 
 The browser slice is CPU-only. It rejects GPU/OpenCL/CUDA, distributed grids, augmented dimensions, autosave/resume, and asynchronous submit/status/wait operations. Arrays cross the bridge as validated little-endian float32 bodies with JSON metadata; native-width `.bgrid` files are not used as the browser wire format. See `DOCUMENTATION.md` for the API, protocol, build pins, thread policy, and deployment checklist.
 
-### Static deployment package
+### Preview the documentation
 
-`browser/deploy/` is a self-contained experimental preview bundle for trying QS before installing the local server. The local server remains the recommended production path and is expected to be roughly 5–10× faster for current workloads. After `make -C build wasm`, copy the contents of that folder to the document root of a static host. It includes the QS Lottie progress logo, local Lottie runtime, both Wasm variants, the worker/API files, full-size Stone and Strebelle in-page simulations, Python/MATLAB connection instructions, and a Cloudflare Pages `_headers` file for cross-origin-isolated threads. When isolation is unavailable, compatibility mode links users to the Cloudflare-hosted multithreaded preview. See [`browser/deploy/README.md`](browser/deploy/README.md) for the exact headers and CSP required by a production host.
+Install Ruby, Bundler and [Pandoc](https://pandoc.org/installing.html), then run
+
+```sh
+cd docs
+bundle install
+bash sync_examples.sh
+bundle exec ruby _scripts/site.rb serve
+```
+
+Open [Simulation examples](http://localhost:4000/G2S/examples.html) and search by task, method or language. Each example pairs its input with a saved simulation. Select the pair to enlarge it, use the arrow keys to browse the filtered results, or select the title for the code. Language and platform preferences carry over across guides.
+
+Try [bending parallel lines in 2D](http://localhost:4000/G2S/algorithms/DirectSampling.html#parallel-lines) or [folding two flat layers in 3D](http://localhost:4000/G2S/algorithms/DirectSampling.html#flat-layers) with Direct Sampling. The Python and MATLAB scripts generate their training images locally. Use a rebuilt native `ds` worker for the corrected rotation and scale matching.
+
+Select the images in any 3D example to explore the training grid and simulation together. Drag a grid or use the arrow keys to move the camera. **Flip** shows the opposite side and **Cutaway** reveals the same relative depth in every grid. In [QS Fold](http://localhost:4000/G2S/algorithms/QuickSampling.html#3d-simulation-matlab-3d), switch between **Continuous** and **Categorical** to compare the same section of both variables. The viewer uses saved data and works without a running G2S server.
+
+Try [folding three beds with a varying rotation](http://localhost:4000/G2S/algorithms/QuickSampling.html#3d-quaternion-rotation-map-3d) or [comparing half-size and double-size checkerboard blocks](http://localhost:4000/G2S/algorithms/QuickSampling.html#3d-scale-map-3d) in QS. Drag any grid to rotate the views together. In the scale example, count the blocks along the same edge of each 24³ grid.
+
+In [Echo Sampling](http://localhost:4000/G2S/algorithms/EchoSampling.html#local-rotation), `-R` sets the number of random candidates. ES does not accept a rotation map (`-rmi`). For spatially varying rotation, try the [QS channel example](http://localhost:4000/G2S/algorithms/QuickSampling.html#2d-rotation-map) or [DS layers with varying dip](http://localhost:4000/G2S/algorithms/DirectSampling.html#flat-layers-3d).
+
+Choose **Run in browser** for [QuickSampling on Strebelle](http://localhost:4000/G2S/algorithms/QuickSampling.html) or [Echo Sampling on Stone](http://localhost:4000/G2S/algorithms/EchoSampling.html). On the simulator, expand **How browser threads work** to try single-thread mode.
+
+The build generates [llms.txt](http://localhost:4000/G2S/llms.txt) and a Markdown version of each guide. To reproduce the Pages checks, run `JEKYLL_ENV=production bundle exec ruby _scripts/site.rb build` and `bundle exec ruby _scripts/check.rb` in `docs/`. See [maintaining the examples and search metadata](DOCUMENTATION.md#examples-and-search-metadata).
+
+The Pages workflow runs the same sync step. Rerun it after changing examples or the demo. Edit [browser/deploy](browser/deploy/README.md) for the standalone app, shared colors and theme switch. Edit [the layout](docs/_layouts/default.html) and [documentation styles](docs/assets/css/g2s.css) for navigation, articles and code samples. The generated copies under `docs/browser/` and `docs/_includes/browser-demo.html` are ignored.
 
 ## Server protocol schema
 

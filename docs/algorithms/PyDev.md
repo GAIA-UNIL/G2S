@@ -1,11 +1,13 @@
 ---
-title: pyDev
+title: "Write a custom simulation algorithm with pyDev"
+description: "Set up pyDev, choose a Python environment and implement node predictions while G2S handles the simulation path, neighbours and threads."
 author:
   - Mathieu Gravey
 date: 2026-11-10
 toc: true
 redirect_from:
   - /pydev
+last_modified_at: 2026-12-23
 ---
 
 # pyDev: prototype a simulation algorithm in Python

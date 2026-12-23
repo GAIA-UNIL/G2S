@@ -92,9 +92,23 @@ The default connection and heartbeat timeout is 30 seconds. `-TO` replaces it; `
 
 For production HTTPS hosting, include `http://127.0.0.1:8129` in `connect-src` and configure the production host to return the same COOP/COEP headers as `browser/serve.py`. Retest in both Chrome and Firefox because local-network permission policies are browser-controlled and may change. Use `-browserOrigin https://host[:port]` only when an exact-origin restriction is desired; do not broaden the listener bind address.
 
+## Documentation design
+
+The overview and QuickSampling guide pair the 250 × 250 Strebelle training image with a saved browser QS result. The preview uses categorical data, 50 neighbours, `k = 1.2`, seed 1927 and four threads. The Echo Sampling guide shows Stone. Keep each pair at the same scale and grayscale range. Update `docs/_data/simulations.yml` and the images under `docs/assets/images/` together. The saved preview loads immediately. The code opens by default on wide screens. The simulation runs when the visitor opens the demo.
+
+At 1200 px and above the layout uses the same 220 px sidebar on every page, within a frame up to 1430 px wide. Articles are limited to 880 px and prose to 720 px. Pages with `toc: true` use **On this page** for heading links and show a search field for long lists. Below 1200 px the section list becomes a sticky menu. At 950 px and below **Contents** replaces the sidebar. The header switch saves the reader's theme preference.
+
+Use `docs/_includes/selector.html` for language and platform groups. The installation instructions, code samples and browser client share preferences via `docs/assets/js/tabManager.js`. An explicit section link reveals its language and platform. A Python-only example keeps its label and leaves the saved choice intact. The copy icon in the guides and the simulator uses `browser/deploy/copy.js`.
+
+Keep the existing page paths, aliases and section IDs when updating the navigation. The site root redirects to `briefOverview.html`. The simulation lives under `browser/` and loads its WebAssembly only when visited. To check a change, follow the [local preview instructions](README.md#preview-the-documentation). Check both themes, the narrow Contents menu, a code example, and the single-thread and multithreaded demos before publishing.
+
 ## Static deployment package
 
-`browser/deploy/` is intentionally copyable as a complete static preview site. It is a try-before-installing experience, not a replacement for the local G2S server: the local server remains recommended and is expected to be roughly 5–10× faster for current workloads. The package contains `index.html`, `app.js`, the local Lottie runtime and `assets/qs_logo.json`, Stone and Strebelle training images, the browser engine files, and both compiled Wasm variants. Its in-page demo runs full-size QS simulations with a new seed on every run, and the optional Python/MATLAB bridge does not use server-side simulation. A compatibility-mode warning links to the isolated Cloudflare deployment for multithreaded execution. Run `make -C build wasm` before copying the folder so the Wasm files match the current source. The deployment host must return COOP/COEP/CORP headers and allow `http://127.0.0.1:8129` in `connect-src`; see `browser/deploy/README.md`.
+[The static demo](browser/deploy/README.md) runs Echo Sampling and QuickSampling locally on Stone and Strebelle. The optional connection to Python or MATLAB starts when the visitor chooses **Connect**. Browser ES requires a compatible experimental client. The local G2S server supports larger grids and additional options.
+
+The Pages build runs `docs/sync_examples.sh`, which calls `docs/sync_browser.sh`. The latter copies the required assets and extracts the demo body from `browser/deploy/index.html`. The standalone page and the Jekyll layout share `common.css` and `theme.js`. Put site-specific rules in `docs/assets/css/g2s.css` and simulator-specific rules in `browser/deploy/demo.css`.
+
+Static hosts can provide COOP and COEP headers directly. On GitHub Pages, the demo attempts to enable shared memory with a service worker scoped to its own directory. On first use the page may reload once. Without isolation it runs in single-thread mode. Keep the script and Wasm assets under the demo path and allow `http://127.0.0.1:8129` in the demo's `connect-src` for the optional bridge. The documentation keeps analytics off the simulation page.
 
 ## Generated Python build tree
 
@@ -130,9 +144,10 @@ from g2s import g2s
 
 z, y, x = np.indices((12, 24, 32))
 ti = (np.sin(x / 4 + z / 3) + np.cos(y / 3 - z / 4) > 0).astype(np.float32)
-di = np.full((8, 16, 20), np.nan, np.float32)
+di = np.full_like(ti, np.nan)
+di[:8, 8, 10] = ti[:8, 8, 10]
 result = g2s("-a", "es", "-ti", ti, "-di", di, "-dt", [1],
-             "-n", 16, "-M", 8, "-R", 8, "-k", 1.5, "-s", 731, "-j", 4)
+             "-n", 16, "-M", 8, "-R", 8, "-k", 1.5, "-s", 731, "-j", 4, "-rmax", 6)
 simulation, indices = result["simulation"], result["indexmap"]
 ```
 
@@ -184,7 +199,9 @@ QS and DS keep their own kernel priorities. In ordinary vector simulations they 
 
 Run `make -C test/echo_sampling check` to compare the two lookups on small grids, including thin dimensions, invalid neighbours and interior cells. The test compares shared and on-demand searches against independent enumeration at ranks 1 through 16. It checks ties at the end of the shared list, empty kernels, asymmetric weights and the full 2D and 3D benchmark path sizes. This test runs without a server.
 
-For each neighbor at lag h, ES translates each stored TI index q to a candidate center q − h. It rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated center fits, ES searches the feasible TI centers. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. CPU candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
+For each neighbour at offset `h`, ES translates each stored training location `q` to a candidate centre `q − h`. To score a centre `p`, it compares the neighbour with the training value at `p + h`. Propagation and scoring use the same offset. ES rejects local rotation maps (`-rmi`). The `-R` option sets the number of extra random proposals.
+
+ES rejects out-of-bounds proposals on each axis, adds exploration proposals and removes duplicates. It ranks candidates by weighted squared differences or categorical mismatches, plus any coherence penalty. If no propagated centre fits, ES searches the feasible TI centres. If the TI cannot contain the full event, ES keeps the longest nearest-first prefix that fits. CPU candidate lists require approximately `4 * M` bytes per DI cell, in addition to the images and path.
 
 The optional adaptive search uses the best score after the ordinary proposals.
 For uniform weights and zero penalty this is the mismatch fraction for categories
@@ -317,9 +334,11 @@ When a sampler requests strict informed neighbors, the parallel simulation loop 
 
 Continuous DS mismatch keeps the generic `pow` path for custom `-cn` / `-cnorm` values, but shortcuts the common `1` and `2` powers with direct absolute-difference and multiplication/square-root operations in the candidate scoring loop.
 
-The Python and MATLAB native DS examples are intentionally fully unconditional: their destination images are all `NaN`, use the same spatial and variable shape as the loaded training image, and pass `-j 1.00001` to exercise path-level parallel execution. Do not add sparse demonstration conditioning points to those examples unless the example is explicitly renamed and documented as conditional.
+The native DS examples that load TIFFs start with all-`NaN` destination images of the same shape. The examples with generated inputs use larger destination grids. `DirectSamplingLines` starts with four parallel stripes and an empty destination. `DirectSamplingLayers` fixes the left face of a 3D grid and visits successive slices along x. Both Python and MATLAB use array order `(z, y, x)` in the 3D examples. The four channels of `-rmi` describe a rotation about y.
 
-The transform helper in `include/qsTransformUtils.hpp` is shared by QS and native DS. Rotation and scale tolerance maps are inert unless provided by a caller; existing QS deterministic transform behavior should remain unchanged.
+`DirectSamplingAquifer` adapts [Mariethoz and Kelly (2011), Figure 11b,d](https://doi.org/10.1029/2011WR010412). It uses the six signed dips in panel a at estimated locations. It interpolates their sine and cosine with inverse squared distance weights, then draws a dip at each cell using the grid diagonal for the distance scale in equation 5. The 40³ image contains three beds. The central section at x = 90 repeats the training profile through a height of 120 cells. DS visits the remaining sections outwards in a randomized order within each distance from the centre. This example uses a 5³ kernel, 25 neighbours, a threshold of 0.1 and a scan fraction of 0.0008. It displays the first simulation pass.
+
+QS and native DS share `include/qsTransformUtils.hpp`. They read the simulation grid at transformed offsets and match against the original offsets in the training image. With DS, observations that precede the simulation path must be available to its first node. Run `python3 test/direct_sampling/test_transforms.py` against a running server with the rebuilt `ds` worker to check the first prediction, quarter turns in 2D and 3D, and scaling.
 
 ## Cache keys and output files
 
@@ -566,14 +585,45 @@ The static package also includes `browser/deploy/_headers`. Keep this file at th
 For Cloudflare Workers Builds, deploy the directory that contains `index.html` and `_headers`, for example `npx wrangler deploy --assets ./public/ --compatibility-date 2026-07-24` when the package is under `public/`. Workers Static Assets parses the `_headers` file inside that asset directory.
 
 
-## Public documentation SEO review (2026-11-11)
+## Examples and search metadata
 
-Enabled explicit Jekyll SEO Tag and Sitemap plugins (provided by github-pages), corrected the installation title, added descriptions to key entry pages, and removed the viewport zoom restriction. Existing server-rendered Markdown and ordinary navigation links support search and LLM retrieval. The layout already calls `{% seo %}` for canonical URLs and structured metadata.
+Work in `docs/` using the [preview commands](README.md#preview-the-documentation). The site builds from the same checkout as the example scripts. Keep stable example IDs, page URLs and fragments when renaming a heading.
+
+The catalogue and guides share the same saved comparisons. For a native example, add a `preview` record with site-relative `input` and `result` PNG paths and descriptive `input_label` and `result_label` captions. Use `second` and `second_label` for two training images. The 3D QS example uses `matlab_preview` because its Fold data differ from the Python Damier example. The two browser examples use their existing input and output files.
+
+For an optional third image in the enlarged view, set `baseline` and `baseline_label` on a single-input preview. The parallel lines and flat layers examples use the same seed, data and path in both runs. Omit the line with `-rmi` to reproduce the unrotated images.
+
+The [QS rotation example](example/python/qs/qs_quaternion_rotation_3d.py) starts with three horizontal beds and fixes one vertical column at the corner. The rotation angle varies from −48° to +48° over two cycles along x. The term `0.5 * y` shifts the crests with depth. Set `slope = 0` to align the folds with the y-axis.
+
+The [QS scale example](example/python/qs/qs_scale_3d.py) compares two runs on the same 24³ grid. The training blocks span six cells. With `-smi` set to 0.5 or 2, the saved blocks span three or twelve cells along x, y and z. Each run conditions three 2 × 2 strips along the edges of the first block. The strips extend one block length, fixing 20 cells at half scale and 128 at double scale. The path, seed and periodic training image are shared.
+
+To show all three thumbnails in the guide and catalogue, set `thumbnail_labels: [1×, ½×, 2×]` in the preview. The labels follow the order `input`, `baseline`, `result`. For the scale example, `baseline` holds the half-scale simulation.
+
+For interactive 3D comparisons, add a `volume` block to each relevant `preview` or `matlab_preview`. Give the `input` and `result` sizes in x, y, z order. An optional `camera` pair sets the initial azimuth and elevation in degrees. The baseline uses the result dimensions. The viewer loads the slice files when the comparison opens and keeps the viewing angles and relative cut depth in sync.
+
+Save each binary grid as a NumPy array in z, y, x order. For Fold, take the second variable and reorder the MATLAB axes from y, x, z to z, y, x. Run the packer for every input, reference and output. For example, from the repository root with NumPy and Pillow installed, run
+
+```sh
+python3 docs/_scripts/pack_volume.py docs/_scripts/preview-data/aquifer.npy docs/assets/images/simulations/ds-aquifer.png
+```
+
+The packer writes `ds-aquifer-slices.png` next to the preview and prints its x, y, z dimensions. Each tile is one horizontal section starting at z = 0. The viewer displays category 1 and leaves category 0 transparent. Shading indicates light and depth.
+
+The [Fold example](example/matlab/qs/3D.m) uses seed 1927 and weights neighbours by `exp(-0.8 × distance)`. It multiplies the categorical weight by 0.025 so that a category change has less influence on matching the continuous field. These settings are specific to this example.
+
+For Fold, also save the first variable from the same run in z, y, x order. Set `continuous_range: [0, 1]` inside the preview's `volume` block and pass `--range 0 1` to the packer for both continuous arrays. This creates `fold-input-continuous-slices.png` and `fold-continuous-slices.png` alongside the categorical files. Both grids use the same 8-bit display scale. Every continuous value, including zero, is opaque. The viewer shows the exposed faces and preserves the camera and cut depth when switching variables. Use the original arrays for numerical work.
+
+Run the matching example before updating a preview. Store temporary arrays in `docs/_scripts/preview-data/` and track the final PNGs under `docs/assets/images/simulations/`. The current native previews use the example's seed where provided and 1927 otherwise. Set the same colour limits for both sides. For a volume use matching camera angles, and for multivariate data identify the displayed band. The pyDev example starts from two observations and has no training image.
+
+1. Add a task to `_data/simulations.yml`. Set the guide filename, heading ID, method, data type, goal and script path. Use `python_only: true` for Python-only examples. **Simulation examples** lists tasks that produce a simulated grid. Mark diagnostics, job handling and calibration with `guide_only: true` to keep them in their guides. The build still checks those scripts.
+2. Keep the executable files under `example/python/` and `example/matlab/` at the repository root. Refer to a task by ID with `{% include include_code.md id="gap" %}` in its guide. Run `bash sync_examples.sh` after changing scripts or the demo. Multi-step tutorials and distributed workflows can link directly to their own sections.
+3. For a browser example, record the exact input, size, seed, settings, saved output and URL in the same record. Check the input preparation and result in both scripts. Use the actual browser result at its native resolution. Regenerate the tracked 1200 × 630 social images with `ruby _scripts/social.rb` when the examples change. This optional step uses `rsvg-convert` from librsvg.
+4. Give each page a distinct title and description. The shared Jekyll layout emits canonical URLs, Open Graph images, the structured data type and a link to `/G2S/llms.txt`. Set `llms: true` on a small selection of tasks to include direct links. The index also lists setup, interface and method guides.
+5. The Ruby entry point loads Jekyll with Markdown exports enabled. It removes navigation and controls, keeps all language variants and converts the rendered article to GitHub Flavored Markdown with Pandoc. This handles Liquid includes and preserves code from the actual scripts. The source index works with a plain Jekyll build too, falling back to HTML links when no Markdown export is available.
+6. Run `JEKYLL_ENV=production bundle exec ruby _scripts/site.rb build` followed by `bundle exec ruby _scripts/check.rb`. The latter checks local links, fragment IDs, example scripts, metadata, Markdown and the AI index without requesting external URLs. The Pages workflow runs both before uploading. The sitemap lists the canonical HTML pages.
+
+After deployment verify the public pages, the sitemap in Search Console and the served Markdown URLs. Compare search traffic for specific tasks over similar periods. The [llms.txt proposal](https://llmstxt.org/) supports project paths. [Google ignores llms.txt for ranking](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide). Crawler rules belong at the hostname root.
 
 Option B (extensible modules) is the selected favicon. The shared layout links to `docs/assets/icons/favicon.svg`, a 48px PNG, a 16/32/48px ICO, and a 180px Apple touch icon using `relative_url` for the GitHub Pages project path. Original candidates remain in `docs/assets/favicon-options/`. To regenerate raster assets, use `rsvg-convert` at the target PNG dimensions and ImageMagick with `-define icon:auto-resize=48,32,16` for the ICO. Google associates favicons with hostnames, so this GitHub Pages project cannot independently control the search favicon for the shared gaia-unil.github.io hostname.
-
-Remaining checks after deployment: verify canonical URLs, rendered JSON-LD, sitemap.xml, HTTP status codes and crawler access; submit the sitemap in Search Console; measure mobile performance and Core Web Vitals. A project-level /G2S/robots.txt does not control crawling: robots.txt must be served at the hostname root. No crawler policy was changed. No llms.txt is required by Google AI features, and adding one does not guarantee AI citations. Keep algorithm and interface documentation current and cite primary research.
-
-References: https://developers.google.com/search/docs/appearance/favicon-in-search and https://developers.google.com/search/docs/appearance/ai-features . This is a source review, not proof of index coverage or ranking.
 
 Website positioning: lead with G2S as an extensible framework connecting interfaces and algorithms through a shared server. Bundled algorithms are implementations available out of the box. Favicon candidates use connections, modules, and framework motifs rather than one algorithm.

@@ -1,16 +1,16 @@
-%load data
-tiWithGap=imread('https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/stone.tiff');
-tiWithGap(60:140,60:140)=nan;
+url = 'https://raw.githubusercontent.com/GAIA-UNIL/G2S/master/browser/deploy/assets/Stone.png';
+ti = single(imread(url)) / 255;
+ti(61:140, 61:140) = nan;
+known = isfinite(ti);
+result = g2s('-a', 'qs', '-ti', ti, '-di', ti, '-dt', 0, ...
+             '-k', 1.2, '-n', 25, '-s', 1927, '-j', 4);
+simulation = result.simulation;
+assert(all(isfinite(simulation(:))))
+assert(all(simulation(known) == ti(known)))
 
-% QS call using G2S
-schemaResult = g2s('-a','qs','-ti',tiWithGap,'-di',tiWithGap,'-dt',[0],'-k',1.2,'-n',25,'-j',0.5);
-simulation = schemaResult.simulation;
-
-%Display results 
-sgtitle('Gap filling');
-subplot(1,2,1);
-imshow(tiWithGap);
-title('Training image');
-subplot(1,2,2);
-imshow(simulation);
-title('Simulation');
+subplot(1, 2, 1)
+imshow(ti)
+title('Missing cells')
+subplot(1, 2, 2)
+imshow(simulation)
+title('QS result')

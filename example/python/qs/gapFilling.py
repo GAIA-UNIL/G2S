@@ -1,32 +1,25 @@
-import numpy
-from PIL import Image
-import requests
-from io import BytesIO
-from g2s import g2s
+from urllib.request import urlopen
+
 import matplotlib.pyplot as plt
+import numpy as np
+from PIL import Image
+from g2s import g2s
 
-# load example training image ('stone') and cut out a part of it
-tiWithGap = numpy.array(Image.open(BytesIO(requests.get(
-    'https://raw.githubusercontent.com/GAIA-UNIL/TrainingImagesTIFF/master/stone.tiff').content)));
-tiWithGap[60:140,60:140]=numpy.nan;
+url = "https://raw.githubusercontent.com/GAIA-UNIL/G2S/master/browser/deploy/assets/Stone.png"
+with urlopen(url, timeout=30) as source:
+    image = np.asarray(Image.open(source), dtype=np.float32) / 255
 
-# QS call using G2S
-_schema_result = g2s('-a','qs',
-                 '-ti',tiWithGap,
-                 '-di',tiWithGap,
-                 '-dt',[0],
-                 '-k',1.2,
-                 '-n',25,
-                 '-j',0.5);
-simulation = _schema_result["simulation"]
+image[60:140, 60:140] = np.nan
+known = np.isfinite(image)
+result = g2s("-a", "qs", "-ti", image, "-di", image, "-dt", [0],
+             "-k", 1.2, "-n", 25, "-s", 1927, "-j", 4)
+simulation = result["simulation"]
+assert np.isfinite(simulation).all()
+np.testing.assert_array_equal(simulation[known], image[known])
 
-#Display results 
-fig, (ax1, ax2) = plt.subplots(1, 2,figsize=(7,4))
-fig.suptitle('QS Gap filling',size='xx-large')
-ax1.imshow(tiWithGap)
-ax1.set_title('Training image');
-ax1.axis('off');
-ax2.imshow(simulation)
-ax2.set_title('Simulation');
-ax2.axis('off');
+fig, axes = plt.subplots(1, 2, figsize=(7, 4))
+for ax, data, title in zip(axes, [image, simulation], ["Missing cells", "QS result"]):
+    ax.imshow(data, cmap="gray", vmin=0, vmax=1)
+    ax.set_title(title)
+    ax.axis("off")
 plt.show()

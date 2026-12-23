@@ -1,59 +1,10 @@
-{% assign current_path = page.url %}
-{% assign root_path = "/" %}
-{% assign menu = include.menu %}
-{% assign max_levels = max_levels | default: 3 %}
-{% assign class_main = "main" %}
-{% assign class_sub = "sub" %}
-{% assign class_open = "open" %}
-{% assign class_active = "active" %}
-{% assign class_sub_active = "sub-active" %}
-
-{% assign path_parts = page.url+site.baseurl | split: '/' %}
-{% assign path_parts_len = path_parts.size %}
-
-<ul class="{{ class_main }}">
-  {% for link in menu %}
-    {% assign link_parts = link.url | split: '/' %}
-    {% assign link_parts_len = link_parts.size %}
-    {% assign sublinks = link.sublinks %}
-    {% assign is_active = false %}
-    {% assign is_sub_active = false %}
-    {% assign has_sublinks = sublinks != nil and sublinks.size > 0 %}
-    {% assign is_root = link.url == root_path %}
-
-    {% if is_root %}
-      {% assign is_active = current_path == root_path %}
-    {% else %}
-      {% assign selected = current_path == link.url %}
-
-      {% if has_sublinks %}
-        {% for sublink in sublinks %}
-          {% if current_path contains sublink.url %}
-            {% assign is_sub_active = true %}
-            {% assign is_active = true %}
-          {% endif %}
-        {% endfor %}$
-      {% else %}
-        
-      {% endif %}
-    {% endif %}
-
-        <li class="{% if has_sublinks %} {{ class_sub }}{% endif %}{% if current_path == link.url %}{{ 'selected'}} {% endif %}">
-      <a href="{{ site.baseurl }}{{ link.url }}">{{ link.title }}</a>
-
-      {% comment %}
-        Use include.level, not an assigned variable: assign is page-global in
-        Liquid, so the nested include below would overwrite it and hide the
-        submenus of the following entries.
-      {% endcomment %}
-      {% if has_sublinks and include.level < max_levels %}
-        {% assign sublinks_level = include.level | plus: 1 %}
-        {% include navigation.html menu=sublinks level=sublinks_level tocinfo=tocinfo %}
-      {% else %}
-        {% if current_path == link.url %}
-          {{ tocinfo }}
-        {% endif %}
-      {% endif %}
-    </li>
-  {% endfor %}
-</ul>
+{% for item in site.data.navigation %}
+  <a href="{{ item.url | relative_url }}"{% if page.url == item.url %} aria-current="page"{% endif %}>{{ item.title }}</a>
+  {% if item.sublinks %}
+    <div class="subnav">
+      {% for entry in item.sublinks %}
+        <a href="{{ entry.url | relative_url }}"{% if page.url == entry.url %} aria-current="page"{% endif %}>{{ entry.title }}</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endfor %}

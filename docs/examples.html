@@ -1,0 +1,32 @@
+---
+title: Geostatistical simulation examples in Python and MATLAB
+description: Compare training images with simulated patterns. Run QS and ES in the browser or find Python and MATLAB examples for gap filling, conditioning and 3D simulation.
+permalink: /examples.html
+---
+<h1>Simulation examples</h1>
+<p>Each example shows the input on the left and the results on the right. Select the title for code or the images to enlarge them. In 3D, drag any grid to rotate all views together.</p>
+{% assign simulations = site.data.simulations | where_exp: "item", "item.guide_only != true" %}
+<div id="catalogue">
+  <div class="catalogue-tools" hidden>
+    <input id="task-search" type="search" aria-label="Search simulations" placeholder="Search simulations, e.g. gap filling" autocomplete="off">
+    <select id="task-method" aria-label="Filter by method">
+      <option value="">All methods</option>
+      {% assign methods = simulations | map: 'method' | uniq %}
+      {% for method in methods %}<option>{{ method }}</option>{% endfor %}
+    </select>
+    {% include selector.html kind="catalogue" %}
+    <span id="task-count" role="status"></span>
+  </div>
+  <div class="featured-tasks">
+    {% for task in simulations %}
+      {% if task.image %}{% include task-link.html %}{% endif %}
+    {% endfor %}
+  </div>
+  <div class="task-list">
+    {% for task in simulations %}
+      {% unless task.image %}{% include task-link.html %}{% endunless %}
+    {% endfor %}
+  </div>
+  <p id="no-tasks" hidden>No simulations match these filters. <button type="button">Clear search and method</button></p>
+</div>
+<script defer src="{{ '/assets/js/examples.js' | relative_url }}"></script>

@@ -1,9 +1,12 @@
 ---
-title: Run the server
+title: "Start and configure the G2S server"
+description: "Start G2S, set the listening port, choose when to shut down an idle server and control how long to keep simulation data."
 author:
   - Mathieu Gravey
 date: 2023-03-13
 toc-depth: 2
+seo:
+  type: TechArticle
 ---
 
 # Run the server
